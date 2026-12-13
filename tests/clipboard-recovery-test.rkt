@@ -121,3 +121,37 @@
        (check-equal? (hash-ref entry 'ts) 0)
        (check-false (hash-ref entry 'pinned))
        (check-false (hash-ref entry 'sensitive))))))
+
+(test-case "missing metadata is normalized and persisted without a new copy"
+  (with-history
+   (lambda (path)
+     (write-json-atomic! path (list (hasheq 'id "legacy" 'text "plain")))
+     (check-equal? (clipboard-count (make-clipboard-store path)) 1)
+     (check-equal? (read-json-file path '())
+                   (list (hasheq 'id "legacy" 'text "plain" 'ts 0
+                                 'pinned #f 'sensitive #f))))))
+
+(test-case "many repeated IDs skip reserved suffixes and survive restart"
+  (with-history
+   (lambda (path)
+     (define n 200)
+     (define original
+       (append (for/list ([i (in-range n)])
+                 (hasheq 'id "same" 'text (format "text-~a" i) 'ts i))
+               (for/list ([i (in-range 1 (add1 n))])
+                 (hasheq 'id (format "same-recovered-~a" i)
+                         'text (format "reserved-~a" i) 'ts i 'pinned #t))))
+     (write-json-atomic! path original)
+     (define store (make-clipboard-store path))
+     (check-equal? (clipboard-count store) (* 2 n))
+     (check-equal? (clipboard-item-text (clipboard-item-ref store "same")) "text-0")
+     (for ([i (in-range 1 n)])
+       (define recovered (format "same-recovered-~a" (+ n i)))
+       (check-equal? (clipboard-item-text (clipboard-item-ref store recovered))
+                     (format "text-~a" i)))
+     (for ([i (in-range 1 (add1 n))])
+       (define item (clipboard-item-ref store (format "same-recovered-~a" i)))
+       (check-equal? (clipboard-item-text item) (format "reserved-~a" i))
+       (check-true (clipboard-item-pinned? item)))
+     (check-equal? (clipboard-list (make-clipboard-store path) (* 2 n))
+                   (clipboard-list store (* 2 n))))))

@@ -81,18 +81,22 @@
   (for ([entry (in-list entries)])
     (hash-set! reserved (hash-ref entry 'id) #t))
   (define seen (make-hash))
+  ;; Resume the suffix scan for each duplicated ID instead of repeatedly
+  ;; walking the same reserved IDs in a damaged history.
+  (define next-suffix (make-hash))
   (define repaired? (and (list? raw) (not (= (length raw) (length entries)))))
   (define items
     (for/list ([entry (in-list entries)])
       (define original-id (hash-ref entry 'id))
       (define id
         (if (hash-has-key? seen original-id)
-            (let loop ([suffix 1])
+            (let loop ([suffix (hash-ref next-suffix original-id 1)])
               (define candidate (format "~a-recovered-~a" original-id suffix))
               (if (hash-has-key? reserved candidate)
                   (loop (add1 suffix))
                   (begin
                     (hash-set! reserved candidate #t)
+                    (hash-set! next-suffix original-id (add1 suffix))
                     (set! repaired? #t)
                     candidate)))
             original-id))
@@ -103,7 +107,10 @@
       (define text (hash-ref entry 'text))
       (define sensitive? (sensitive-text? text))
       (hash-set! seen id #t)
-      (unless (and (equal? ts normalized-ts)
+      (unless (and (hash-has-key? entry 'ts)
+                   (hash-has-key? entry 'pinned)
+                   (hash-has-key? entry 'sensitive)
+                   (equal? ts normalized-ts)
                    (boolean? pinned)
                    (equal? (hash-ref entry 'sensitive #f) sensitive?))
         (set! repaired? #t))
