@@ -2,7 +2,7 @@
 (require racket/list racket/string "file-index-path-table.rkt" "file-index-segment.rkt" "search-normalize.rkt")
 (provide build-file-segment file-segment-count file-segment-ref
          file-segment-search file-segment-search-ids
-         file-segment-search-pinyin-ids file-segment-pinyin-text
+         file-segment-search-pinyin-ids file-segment-pinyin-text file-segment-pinyin-query
          file-segment-posting-bytes file-segment-string-bytes
          file-segment-directory-count file-segment-export file-segment-import
          file-segment-export-short-postings
@@ -19,7 +19,7 @@
        (filter (lambda (text) (not (string=? text "")))
                (list (car variant) (cdr variant)))))
     string=?)
-   " "))
+   (string #\\nul)))
 
 (define (build-file-segment paths #:windows? [windows? #f])
   (define table (build-path-table paths #:windows? windows?))
@@ -38,8 +38,13 @@
   (path-table-ref (file-segment-paths index) id))
 (define (file-segment-search-ids index query #:limit [limit 256])
   (segment-infix-search (file-segment-names index) query #:limit limit))
+(define (file-segment-pinyin-query query)
+  (string-append (string #\\nul) (string-foldcase query)))
 (define (file-segment-search-pinyin-ids index query #:limit [limit 256])
-  (segment-infix-search (file-segment-pinyin index) query #:limit limit))
+  (if (string=? query "")
+      '()
+      (segment-infix-search (file-segment-pinyin index)
+                            (file-segment-pinyin-query query) #:limit limit)))
 (define (file-segment-search index query #:limit [limit 256])
   (for/list ([id (in-list (file-segment-search-ids index query #:limit limit))])
     (file-segment-ref index id)))
