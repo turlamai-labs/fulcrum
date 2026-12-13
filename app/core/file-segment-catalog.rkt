@@ -3,7 +3,8 @@
 (provide build-segment-catalog restore-segment-catalog segment-catalog-segments
          segment-catalog-count
          segment-catalog-segment-count segment-catalog-ref
-         segment-catalog-search-ids segment-catalog-search)
+         segment-catalog-search-ids segment-catalog-search
+         segment-catalog-search-pinyin-ids)
 
 ;; Experimental immutable snapshot. Global ordinals are stable within this
 ;; snapshot only; persistent filesystem identities belong to a later layer.
@@ -81,6 +82,19 @@
                 (cons (+ (part-base p) id) out))
               (- remaining (length local)))))
   (reverse reversed))
+
+(define (segment-catalog-search-pinyin-ids idx query #:limit [limit 256])
+  (unless (exact-nonnegative-integer? limit)
+    (raise-argument-error 'segment-catalog-search-pinyin-ids "exact-nonnegative-integer?" limit))
+  (define-values (hits remaining)
+    (for/fold ([hits '()] [remaining limit])
+              ([p (in-vector (catalog-parts idx))] #:break (zero? remaining))
+      (define local
+        (file-segment-search-pinyin-ids (part-segment p) query #:limit remaining))
+      (values (for/fold ([out hits]) ([id (in-list local)])
+                (cons (+ (part-base p) id) out))
+              (- remaining (length local)))))
+  (reverse hits))
 
 (define (segment-catalog-search idx query #:limit [limit 256])
   (for/list ([id (in-list (segment-catalog-search-ids idx query #:limit limit))])
