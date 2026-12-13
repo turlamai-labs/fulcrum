@@ -1,5 +1,5 @@
 #lang racket/base
-(require rackunit
+(require rackunit racket/file
          "../app/core/file-segment.rkt"
          "../app/core/file-segment-storage.rkt")
 (test-case "full pinyin and initials are searchable without changing literal paths"
