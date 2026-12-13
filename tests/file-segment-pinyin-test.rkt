@@ -11,6 +11,8 @@
   (define index (build-file-segment paths))
   (check-equal? (file-segment-search-pinyin-ids index "baogao") '(0))
   (check-equal? (file-segment-search-pinyin-ids index "bg") '(0))
+  (check-equal? (file-segment-search-pinyin-ids index "gao") '())
+  (check-equal? (file-segment-search-pinyin-ids index "txt bg") '())
   (check-equal? (file-segment-search-pinyin-ids index "xiangmu") '(1))
   (check-equal? (file-segment-search-pinyin-ids index "xm") '(1))
   (check-equal? (file-segment-search-pinyin-ids index "zhongwensheji") '(3))
