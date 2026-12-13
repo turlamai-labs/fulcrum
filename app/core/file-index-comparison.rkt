@@ -23,7 +23,12 @@
   (define new
     (rank-file-hits q
                     (remove-duplicates
-                     (map path-hit (snapshot-search snapshot q #:limit 256))
+                     (map path-hit
+                          (append (snapshot-search snapshot q #:limit 256)
+                                  (for/list ([id (in-list
+                                                  (snapshot-search-pinyin-ids
+                                                   snapshot q #:limit 256))])
+                                    (snapshot-ref snapshot id))))
                      string=? #:key (lambda (hit) (file-path-key (cdr hit))))
                     limit))
   (define end (current-inexact-monotonic-milliseconds))

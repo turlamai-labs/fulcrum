@@ -1,11 +1,12 @@
 #lang racket/base
-;; Version 2 experimental segment container (V1 remains readable). All integers are unsigned LE.
+;; Version 3 stores literal and pinyin postings (V1/V2 remain readable). All integers are unsigned LE.
 ;; SHA-1 detects accidental corruption, not malicious modification.
 (require file/sha1 racket/file racket/path ffi/unsafe ffi/winapi "file-segment.rkt")
 (provide file-segment-save! file-segment-load)
 
 (define magic-v1 #"FULIDX01")
 (define magic-v2 #"FULIDX02")
+(define magic-v3 #"FULIDX03")
 (define max-payload (* 512 1024 1024))
 (define (invalid)
   (raise-user-error 'file-segment-load "invalid, truncated or unsupported index file"))
@@ -28,7 +29,9 @@
   (define-values (pool dirs records entries) (file-segment-export index))
   (for ([b (in-list (list pool dirs records))]) (write-block out b))
   (write-dictionary out entries)
-  (write-dictionary out (file-segment-export-short-postings index)))
+  (write-dictionary out (file-segment-export-short-postings index))
+  (write-dictionary out (file-segment-export-pinyin-postings index))
+  (write-dictionary out (file-segment-export-pinyin-short-postings index)))
 (define (write-dictionary out entries)
   (u32 out (length entries))
   (for ([entry (in-list entries)])
@@ -52,14 +55,17 @@
       (list gram count data
             (for/list ([j (in-range points)])
               (cons (read-u32 in) (read-u32 in))))))
-(define (decode in total v2?)
+(define (decode in total v2? v3?)
   (define pool (read-block in total))
   (define dirs (read-block in total))
   (define records (read-block in total))
   (define entries (read-dictionary in total))
   (define short (and v2? (read-dictionary in total)))
+  (define pinyin (and v3? (read-dictionary in total)))
+  (define pinyin-short (and v3? (read-dictionary in total)))
   (unless (= (file-position in) total) (invalid))
-  (file-segment-import pool dirs records entries #:short-postings short))
+  (file-segment-import pool dirs records entries #:short-postings short
+                      #:pinyin-postings pinyin #:pinyin-short-postings pinyin-short))
 
 ;; Resolve the native API only on Windows. Keep the operation on the
 ;; same volume and never fall back to deleting the destination.
@@ -100,7 +106,7 @@
         (file-or-directory-permissions temp #o600))
       (call-with-output-file temp #:exists 'truncate
         (lambda (out)
-          (write-bytes magic-v2 out)
+          (write-bytes magic-v3 out)
           ;; Reserve length and checksum fields; stream sections directly.
           (write-bytes (make-bytes 24 0) out)
           (encode index out)
@@ -129,8 +135,9 @@
     void
     (lambda ()
       (define version (exact-read in 8))
-      (define v2? (bytes=? version magic-v2))
-      (unless (or v2? (bytes=? version magic-v1)) (invalid))
+      (define v3? (bytes=? version magic-v3))
+      (define v2? (or v3? (bytes=? version magic-v2)))
+      (unless (or v3? v2? (bytes=? version magic-v1)) (invalid))
       (define length (read-u32 in))
       (unless (<= length max-payload) (invalid))
       (define checksum (exact-read in 20))
@@ -144,5 +151,5 @@
       (unless (bytes=? checksum (sha1-bytes in)) (invalid))
       (unless (= (file-position in) (+ start length)) (invalid))
       (file-position in start)
-      (decode in (+ start length) v2?))
+      (decode in (+ start length) v2? v3?))
     (lambda () (close-input-port in))))

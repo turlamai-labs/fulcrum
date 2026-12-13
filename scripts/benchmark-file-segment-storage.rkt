@@ -40,6 +40,13 @@
      (if (string-contains? (string-foldcase (name id)) folded)
          (values (cons (path id) hits) (add1 count))
          (values hits count)))))
+(define (pinyin-oracle q)
+  (reverse
+   (for/fold ([hits '()] [count 0] #:result hits)
+             ([id (in-range entries)] #:break (= count 256))
+     (if (string-contains? (file-segment-pinyin-text (name id)) (file-segment-pinyin-query q))
+         (values (cons (path id) hits) (add1 count))
+         (values hits count)))))
 (define dir (make-temporary-file "fulcrum-full-index-bench-~a" 'directory))
 (dynamic-wind
  void
@@ -62,7 +69,7 @@
    (define samples (make-hash))
    (for ([i (in-range queries)])
      (define-values (kind q)
-       (case (modulo i 12)
+       (case (modulo i 15)
          [(0) (values 'dense "final")]
          [(1) (values 'rare-tail "rare-marker-final")]
          [(2) (values 'unicode "计报告")]
@@ -74,9 +81,19 @@
          [(9) (values 'short-rare-two "罕见")]
          [(10) (values 'short-miss-two "文档")]
          [(5) (values 'literal "%_f")]
-         [else (values 'numeric (~r (modulo (* i 7919) entries) #:min-width 8 #:pad-string "0"))]))
-     (define-values (actual ms) (timed (lambda () (file-segment-search restored q))))
-     (unless (equal? actual (oracle q))
+         [(11) (values 'numeric (~r (modulo (* i 7919) entries) #:min-width 8 #:pad-string "0"))]
+         [(12) (values 'pinyin-full "shejibaogao")]
+         [(13) (values 'pinyin-initials "sjbg")]
+         [else (values 'pinyin-miss "zqxmissing")]))
+     (define pinyin? (memq kind '(pinyin-full pinyin-initials pinyin-miss)))
+     (define-values (actual ms)
+       (timed
+        (lambda ()
+          (if pinyin?
+              (for/list ([id (in-list (file-segment-search-pinyin-ids restored q))])
+                (file-segment-ref restored id))
+              (file-segment-search restored q)))))
+     (unless (equal? actual (if pinyin? (pinyin-oracle q) (oracle q)))
        (raise-user-error 'benchmark "full path oracle mismatch for ~s" q))
      (hash-update! samples kind (lambda (xs) (cons ms xs)) '()))
    (define all (apply append (hash-values samples)))
