@@ -22,6 +22,8 @@
       (for ([q (in-list '("REPORT" "计报告" "common" "499-final" "文" "missing" ""))])
         (check-equal? (file-segment-search restored q)
                       (file-segment-search idx q)))
+      (check-equal? (file-segment-search-pinyin-ids restored "baogao")
+                    (file-segment-search-pinyin-ids idx "baogao"))
       (with-check-info (['phase "replace restored index"])
         (file-segment-save! restored target)
         (check-equal? (file->bytes target) original))
@@ -97,7 +99,7 @@
                 (integer->integer-bytes (bytes-length payload) 4 #f #f)
                 (sha1-bytes (open-input-bytes payload)) payload))
 
-(test-case "V1 legacy fixture upgrades to V2 without losing short matches"
+(test-case "V1 legacy fixture upgrades to V3 with literal and pinyin postings"
   (define dir (make-temporary-file "fulcrum-format-upgrade-~a" 'directory))
   (dynamic-wind
     void
@@ -110,13 +112,19 @@
       (call-with-output-file v1 (lambda (out) (write-bytes (fixture-v1 idx) out)))
       (define legacy (file-segment-load v1))
       (file-segment-save! legacy v2)
-      (check-equal? (subbytes (file->bytes v2) 0 8) #"FULIDX02")
+      (check-equal? (subbytes (file->bytes v2) 0 8) #"FULIDX03")
       (define restored (file-segment-load v2))
       (for ([q (in-list '("c" "om" "罕" "罕见" "SS" "missing" "文" ""))])
         (check-equal? (file-segment-search legacy q) (file-segment-search idx q))
         (check-equal? (file-segment-search restored q) (file-segment-search idx q)))
       (check-equal? (file-segment-export-short-postings restored)
                     (file-segment-export-short-postings idx))
+      (check-equal? (file-segment-search-pinyin-ids legacy "baogao")
+                    (file-segment-search-pinyin-ids idx "baogao"))
+      (check-equal? (file-segment-search-pinyin-ids restored "bg")
+                    (file-segment-search-pinyin-ids idx "bg"))
+      (check-equal? (file-segment-export-pinyin-postings restored)
+                    (file-segment-export-pinyin-postings idx))
       (define-values (pool dirs records entries) (file-segment-export idx))
       (for ([bad (in-list (list (list (list "abc" 1 (bytes 0) '()))
                                 (list (list "罕" 1 (bytes 99) '()))
