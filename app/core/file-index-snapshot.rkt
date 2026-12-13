@@ -96,10 +96,9 @@
        (for/list ([(id path) (in-hash changes)]
                   #:when (and path
                               (string-contains?
-                               (string-foldcase
-                                (file-segment-pinyin-text
-                                 (basename path (snapshot-windows? s))))
-                               folded)))
+                               (file-segment-pinyin-text
+                                (basename path (snapshot-windows? s)))
+                               (file-segment-pinyin-query query))))
          id))
      (take (sort (append base-hits overlay-hits) <)
            (min limit (+ (length base-hits) (length overlay-hits))))]))
