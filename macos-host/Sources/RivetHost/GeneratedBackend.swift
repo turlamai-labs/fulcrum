@@ -7,8 +7,8 @@ public enum RivetGeneratedConfig {
     public static let moduleName = "backend"
     public static let entryName = "start"
     public static let displayName = "Fulcrum"
-    public static let version = "0.19.3"
-    public static let build: Int64 = 35
+    public static let version = "0.19.4"
+    public static let build: Int64 = 36
     public static let identifier = "site.jrtx.fulcrum"
     public static let releaseChannel = "stable"
 }
@@ -228,6 +228,10 @@ public struct RivetAPI: Sendable {
     public func plugin_detail(row_id: String, arg: String) async throws -> RivetTypes.DetailView {
         let rivetResult = try await client.call("plugin-detail", arguments: [encode_String(row_id), encode_String(arg)])
         return try decode_DetailView(rivetResult)
+    }
+    public func plugin_set_enabled(id: String, enabled: String) async throws -> Bool {
+        let rivetResult = try await client.call("plugin-set-enabled", arguments: [encode_String(id), encode_String(enabled)])
+        return try decode_Bool(rivetResult)
     }
     public func plugins_list() async throws -> [[String]] {
         let rivetResult = try await client.call("plugins-list", arguments: [])

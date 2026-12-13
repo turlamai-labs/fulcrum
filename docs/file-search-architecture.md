@@ -95,6 +95,37 @@ as a content-search and recovery source. The target budgets at one million
 paths are: less than 150 MiB on disk, less than 80 MiB steady-state RAM, and a
 useful progressive result before a first scan completes.
 
+## Experimental segment implementation
+
+The dedicated immutable segment core landed in #273; #274 adds a versioned
+binary container and validated restoration. #281 imports a point-in-time,
+read-only snapshot from the authoritative SQLite catalog, and #282 adds a
+developer-only ranked comparison. #283 adds a second posting dictionary for
+offline Chinese full-pinyin and initials. Container V3 persists both literal
+and pinyin postings; V1/V2 remain readable and rebuild the pinyin dictionary
+when loaded. The path table stores little-endian 12-byte directory/file
+records and shared UTF-8 strings. Trigram postings use delta-varints and
+checkpoints every 128 ordinals. The container begins with eight magic bytes,
+a four-byte payload length and a 20-byte SHA-1 corruption checksum. The
+payload limit is 512 MiB. Same-directory temporary-file replacement protects
+against ordinary interrupted writes; it does not yet guarantee power-loss
+durability. The checksum is not authentication. Loading validates and copies
+individual sections; it is not memory mapping. SQLite remains authoritative;
+no production search routing has changed.
+
+Reproduce the full synthetic path workload with:
+
+```sh
+racket scripts/benchmark-file-segment-storage.rkt --entries 1000000 --queries 120
+```
+
+The dedicated File Segment benchmark workflow runs on Linux, macOS and Windows
+and retains per-platform output. It measures build/save/load time, serialized
+bytes, post-GC Racket heap deltas, per-query-class latency, literal recall and pinyin recall against scan oracles. Oracle mismatches fail the job; performance
+targets are reported, not yet enforced. Heap delta is not peak RSS or whole
+process memory. Synthetic results do not establish native product readiness.
+No measured speed, memory or disk improvement is claimed until runs finish.
+
 ## Platform ingestion
 
 ### Windows

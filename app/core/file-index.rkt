@@ -29,7 +29,8 @@
          file-index-reconcile-directory!
          file-index-finish-scan!
          file-index-remove-paths!
-         file-index-rename!)
+         file-index-rename!
+         call-with-file-index-paths)
 
 ;; Distinguish a successful empty lookup from an inaccessible/failed cache.
 ;; Consumers can still use file-index-search for the historical list API.
@@ -194,6 +195,45 @@
       (lambda () (proc connection))
       (lambda () (disconnect connection)))))
 
+;; A warm lookup needs neither a writer connection nor the global schema
+;; initialization lock. Open a short-lived read-only connection instead;
+;; retain the original initialization/recovery path for cold, old, corrupt,
+;; or incomplete caches, and for filesystems without read-only WAL support.
+;; No connection is retained across queries or index replacement.
+(define (call-with-query-index path proc)
+  (define warm-result
+    (and (file-exists? path)
+         (with-handlers ([exn:fail? (lambda (_) #f)])
+           (define connection
+             (sqlite3-connect #:database path #:mode 'read-only))
+           (dynamic-wind
+             void
+             (lambda ()
+               (query-exec connection "PRAGMA busy_timeout = 1000")
+               (query-exec connection "PRAGMA mmap_size = 300000000")
+               (and (= (query-value connection "PRAGMA user_version")
+                       schema-version)
+                    (proc connection)))
+             (lambda () (disconnect connection))))))
+  ;; An empty list is a successful result in Racket, not a cache failure.
+  (if warm-result warm-result (call-with-index path #f proc)))
+
+;; Experimental export for a derived immutable index. Never initialize,
+;; migrate, repair or delete the authoritative SQLite cache here. Consume
+;; the sequence inside the callback; the connection closes even on error.
+;; A single SELECT cursor observes one SQLite read snapshot. The callback
+;; must not retain the sequence or use it from another thread.
+(define (call-with-file-index-paths path consume)
+  (define connection (sqlite3-connect #:database path #:mode 'read-only))
+  (dynamic-wind
+    void
+    (lambda ()
+      (query-exec connection "PRAGMA busy_timeout = 1000")
+      (unless (= (query-value connection "PRAGMA user_version") schema-version)
+        (raise-user-error 'call-with-file-index-paths "unsupported catalog schema"))
+      (consume (in-query connection "SELECT path FROM files ORDER BY path")))
+    (lambda () (disconnect connection))))
+
 (define (valid-hit? hit)
   (and (pair? hit) (string? (car hit)) (string? (cdr hit))))
 
@@ -271,6 +311,16 @@
 (define sep-string
   (if (eq? (system-type 'os) 'windows) "\\" "/"))
 
+;; Directory prefixes end with an ASCII separator. Incrementing that
+;; separator gives an exclusive upper bound for the entire subtree under
+;; SQLite's BINARY ordering, including names containing maximal Unicode.
+;; Unlike substr(path,...), these predicates can seek on the path primary key.
+(define (directory-prefix-upper prefix)
+  (define last-index (sub1 (string-length prefix)))
+  (string-append (substring prefix 0 last-index)
+                 (string (integer->char
+                          (add1 (char->integer (string-ref prefix last-index)))))))
+
 (define (file-index-reconcile-directory! path root generation
                                          dir file-hits child-dirs)
   (call-with-index
@@ -287,6 +337,7 @@
            dir-string
            (string-append dir-string sep-string)))
      (define prefix-len (string-length prefix))
+     (define prefix-upper (directory-prefix-upper prefix))
      (define fresh-children
        (for/set ([child (in-list child-dirs)])
          (path->string (simple-form-path child))))
@@ -317,8 +368,8 @@
         (define indexed-children
           (for/set ([row (in-query
                           connection
-                          "SELECT path FROM files WHERE root_id IN (0, ?) AND substr(path,1,?) = ?"
-                          rid prefix-len prefix)])
+                          "SELECT path FROM files WHERE root_id IN (0, ?) AND path >= ? AND path < ?"
+                          rid prefix prefix-upper)])
             (define rest (substring row prefix-len))
             (path->string
              (simple-form-path
@@ -354,11 +405,11 @@
           (define child-prefix
             (string-append (path->string (simple-form-path child))
                            sep-string))
-          (define child-prefix-len (string-length child-prefix))
+          (define child-prefix-upper (directory-prefix-upper child-prefix))
           (for ([row (in-query
                       connection
-                      "SELECT path FROM files WHERE root_id IN (0, ?) AND substr(path,1,?) = ?"
-                      rid child-prefix-len child-prefix)])
+                      "SELECT path FROM files WHERE root_id IN (0, ?) AND path >= ? AND path < ?"
+                      rid child-prefix child-prefix-upper)])
              (query-exec connection "DELETE FROM files WHERE path = ?" row))
            (query-exec connection "DELETE FROM files WHERE root_id IN (0, ?) AND path = ?"
                        rid (path->string (simple-form-path child))))
@@ -390,8 +441,8 @@
      (file-index-query '() 'ok)]
     [else
      (let ([hits
-              (call-with-index
-               path #f
+              (call-with-query-index
+               path
                (lambda (connection)
           ;; Appending the greatest Unicode scalar creates an exclusive upper
           ;; bound for every string beginning with q under SQLite BINARY order.
@@ -420,9 +471,17 @@
               "WHERE file_pinyin.term >= ? AND file_pinyin.term < ? "
               "ORDER BY file_pinyin.term,files.path LIMIT ?")
              q upper (min limit max-candidates)))
+          ;; The prefix range is already sorted by folded_name, so literal
+          ;; full-name matches occur first. Promote them before the stem
+          ;; tier without another SQL statement or a wider candidate scan.
+          ;; Otherwise report.txt.bak can displace report.txt at limit 1.
+          (define exact-rows
+            (filter (lambda (row) (string=? (fold (vector-ref row 0)) q))
+                    prefix-rows))
           (define base-hits
             (remove-duplicates
-             (append (map row->hit stem-rows)
+             (append (map row->hit exact-rows)
+                     (map row->hit stem-rows)
                      (map row->hit prefix-rows)
                      (map row->hit pinyin-rows))
              string=?

@@ -130,6 +130,28 @@
       (index-of ranked
                 '("aod192-old.png" . "C:\\$Recycle.Bin\\S-1-5-21\\aod192-old.png")))))
 
+(test-case "full filename survives catalog candidate budget and public search ranking"
+  (define dir (make-temporary-file "fulcrum-exact-search-~a" 'directory))
+  (dynamic-wind
+    void
+    (lambda ()
+      (define db (build-path dir "index.sqlite3"))
+      (define exact '("Report.txt" . "/docs/Report.txt"))
+      (define backups
+        (for/list ([i (in-range 300)])
+          (define name (format "report.txt.~a" i))
+          (cons name (string-append "/docs/" name))))
+      (check-true (file-index-upsert-hits! db (cons exact backups)))
+      (define result
+        (file-search/status "REPORT.TXT" 1
+                            #:index-path db
+                            #:catalog-ready? #t
+                            #:platform-stage? #f))
+      (check-equal? (file-search-result-status result) 'ok)
+      (check-equal? (file-search-result-backend result) 'fulcrum-index)
+      (check-equal? (file-search-result-hits result) (list exact)))
+    (lambda () (delete-directory/files dir))))
+
 (test-case "cross-platform reranking recognizes pinyin candidates"
   (define ranked
     (rank-file-hits
@@ -346,6 +368,63 @@
                 '(("old-report.txt" . "/home/me/old-report.txt")))
   (check-equal? (file-search-result-status newest) 'ok)
   (check-not-false (sync/timeout 1 (thread-dead-evt first-worker))))
+
+(test-case "interleaved A B A claims cancel only the earlier A"
+  (define started-a (make-semaphore 0))
+  (define started-b (make-semaphore 0))
+  (define finish-b (make-semaphore 0))
+  (define (run-search query runner)
+    (file-search/status query 8
+                        #:os 'unix
+                        #:resolve (lambda (_) "/usr/bin/find")
+                        #:run runner))
+  (define a-result (make-async-channel 1))
+  (define b-result (make-async-channel 1))
+  (define worker-a
+    (thread
+     (lambda ()
+       (async-channel-put
+        a-result
+        (run-search "alpha"
+                    (lambda (_p _a #:timeout-ms [_t 3000] #:cancel-evt c)
+                      (semaphore-post started-a)
+                      (if (sync/timeout 5 c) 'cancelled "/home/me/alpha-old.txt\n")))))))
+  (check-not-false (sync/timeout 2 started-a))
+  (define worker-b
+    (thread
+     (lambda ()
+       (async-channel-put
+        b-result
+        (run-search "beta"
+                    (lambda (_p _a #:timeout-ms [_t 3000] #:cancel-evt c)
+                      (semaphore-post started-b)
+                      (sync (semaphore-peek-evt finish-b))
+                      (if (sync/timeout 0 c) 'cancelled "/home/me/beta.txt\n")))))))
+  (dynamic-wind
+   void
+   (lambda ()
+     (check-not-false (sync/timeout 2 started-b))
+     (define newest
+       (run-search "alpha"
+                   (lambda (_p _a #:timeout-ms [_t 3000] #:cancel-evt _c)
+                     "/home/me/alpha-new.txt\n")))
+     (define superseded (sync/timeout 2 a-result))
+     (check-not-false superseded)
+     (when superseded
+       (check-equal? (file-search-result-status superseded) 'cancelled))
+     (check-equal? (file-search-result-hits newest)
+                   '(("alpha-new.txt" . "/home/me/alpha-new.txt")))
+     (semaphore-post finish-b)
+     (define unrelated (sync/timeout 2 b-result))
+     (check-not-false unrelated)
+     (when unrelated
+       (check-equal? (file-search-result-status unrelated) 'ok)
+       (check-equal? (file-search-result-hits unrelated)
+                     '(("beta.txt" . "/home/me/beta.txt")))))
+   (lambda ()
+     (semaphore-post finish-b)
+     (sync/timeout 6 (thread-dead-evt worker-a))
+     (sync/timeout 2 (thread-dead-evt worker-b)))))
 
 (test-case "a cancelled platform stage still answers from the local index"
   ;; The newest visible query can legitimately be cancelled (a same-query
@@ -632,6 +711,11 @@
   (check-equal? (letters (windows-fixed-volume-roots
                           #:os 'windows #:run (fake-runner mixed-output)))
                 '("C" "X"))
+  ;; Tolerate noisy, repeated, mixed-case, out-of-order drive records.
+  (check-equal? (letters (windows-fixed-volume-roots
+                          #:os 'windows
+                          #:run (fake-runner " e \r\nC\nd\nE\nwarning\nC:\\\n")))
+                '("C" "D" "E"))
   ;; A PowerShell timeout/failure (runner returns #f) yields no volume
   ;; roots: the catalog falls back to home coverage, honestly.
   (check-equal? (windows-fixed-volume-roots
@@ -657,7 +741,11 @@
   (check-true (string-contains? body "[System.IO.DriveInfo]::GetDrives()")
               "fixed-volume discovery must enumerate via .NET DriveInfo")
   (check-false (string-contains? body "Get-Volume")
-               "the discovery script must not depend on WMI-backed Get-Volume"))
+               "the discovery script must not depend on WMI-backed Get-Volume")
+  (check-true (string-contains? body "ForEach-Object { try {")
+              "each drive must have its own exception boundary")
+  (check-true (string-contains? body "$_.DriveType -eq 'Fixed' -and $_.IsReady")
+              "only ready fixed drives may enter the background catalog"))
 
 (test-case "file rows reveal the containing folder as a secondary action"
   ;; Enter opens the file; the ⌘K panel answers "where is this file

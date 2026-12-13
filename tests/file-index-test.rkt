@@ -38,6 +38,54 @@
      (check-equal? (file-index-search path "报告" 8)
                    '(("报告.md" . "D:\\资料\\报告.md"))))))
 
+(test-case "literal full filename outranks extension and prefix variants"
+  (with-index
+   (lambda (path)
+     (define exact '("REPORT.TXT" . "/docs/REPORT.TXT"))
+     (define variants
+       (for/list ([i (in-range 300)])
+         (define name (format "report.txt.~a" i))
+         (cons name (string-append "/docs/" name))))
+     (check-true
+      (file-index-upsert-hits!
+       path (append variants (list exact
+                                  '("report.txt-old" . "/docs/report.txt-old")
+                                  '("report" . "/docs/report")
+                                  '("report.md" . "/docs/report.md")))))
+     (check-equal? (file-index-search path "report.txt" 1) (list exact))
+     (check-equal? (file-index-search path "  REPORT.TXT  " 1) (list exact))
+     (check-equal? (file-index-search path "report" 1)
+                   '(("report" . "/docs/report")))
+     ;; Keep existing exact-stem ranking when the bare name is absent.
+     (check-true (file-index-remove-paths! path '("/docs/report")))
+     (check-equal? (file-index-search path "report" 1)
+                   '(("report.md" . "/docs/report.md"))))))
+
+(test-case "warm queries read committed data while a writer holds a WAL transaction"
+  (with-index
+   (lambda (path)
+     (check-true
+      (file-index-upsert-hits! path '(("committed.txt" . "/docs/committed.txt"))))
+     (define writer (sqlite3-connect #:database path #:mode 'read/write))
+     (dynamic-wind
+       void
+       (lambda ()
+         (query-exec writer "BEGIN IMMEDIATE")
+         (query-exec writer
+                     "INSERT INTO files(path,name,folded_name) VALUES(?,?,?)"
+                     "/docs/pending.txt" "pending.txt" "pending.txt")
+         (define result (file-index-search/status path "committed" 8))
+         (check-equal? (file-index-query-status result) 'ok)
+         (check-equal? (file-index-query-hits result)
+                       '(("committed.txt" . "/docs/committed.txt")))
+         (define pending (file-index-search/status path "pending" 8))
+         (check-equal? (file-index-query-status pending) 'ok)
+         (check-equal? (file-index-query-hits pending) '())
+         (query-exec writer "COMMIT")
+         (check-equal? (file-index-search path "pending" 8)
+                       '(("pending.txt" . "/docs/pending.txt"))))
+       (lambda () (disconnect writer))))))
+
 (test-case "incremental add rename and remove survive reopen"
   (with-index
    (lambda (path)
@@ -163,3 +211,28 @@
        (check-equal? (file-index-count path) 2)
        (check-equal? (map car (file-index-search path "notes" 8))
                      '("notes.pdf"))))))
+
+(test-case "directory reconciliation preserves sibling prefixes and foreign roots"
+  (with-index
+   (lambda (db)
+     (define root (build-path (path-only db) "root"))
+     (define dir (build-path root "Docs"))
+     (define other (build-path root "DocsBackup"))
+     (define (hit parent name)
+       (cons name (path->string (build-path parent name))))
+     (define keep (hit dir "keep.txt"))
+     (define stale (hit dir "stale.txt"))
+     (define nested (hit (build-path dir "gone") "nested.txt"))
+     (define sibling (hit other "sibling.txt"))
+     (define foreign (hit (build-path dir "foreign") "foreign.txt"))
+     (check-true (file-index-upsert-scan-hits! db (path->string root) 1
+                                            (list keep stale nested sibling)))
+     (check-true (file-index-upsert-scan-hits! db (path->string (build-path dir "foreign")) 1
+                                            (list foreign)))
+     (check-true (file-index-reconcile-directory! db (path->string root) 2
+                                                  dir (list keep) '()))
+     (check-equal? (file-index-search db "stale" 8) '())
+     (check-equal? (file-index-search db "nested" 8) '())
+     (check-equal? (file-index-search db "keep" 8) (list keep))
+     (check-equal? (file-index-search db "sibling" 8) (list sibling))
+     (check-equal? (file-index-search db "foreign" 8) (list foreign)))))
