@@ -4,6 +4,8 @@ on:
     paths:
       - 'app/core/file-index-path-table.rkt'
       - 'app/core/file-index-segment.rkt'
+      - 'app/core/file-index-snapshot.rkt'
+      - 'app/core/file-index-comparison.rkt'
       - 'app/core/file-segment*.rkt'
       - 'app/core/search-normalize.rkt'
       - 'app/core/pinyin-data.rkt'

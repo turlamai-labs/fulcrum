@@ -69,7 +69,7 @@
    (define samples (make-hash))
    (for ([i (in-range queries)])
      (define-values (kind q)
-       (case (modulo i 13)
+       (case (modulo i 15)
          [(0) (values 'dense "final")]
          [(1) (values 'rare-tail "rare-marker-final")]
          [(2) (values 'unicode "计报告")]
@@ -82,15 +82,18 @@
          [(10) (values 'short-miss-two "文档")]
          [(5) (values 'literal "%_f")]
          [(11) (values 'numeric (~r (modulo (* i 7919) entries) #:min-width 8 #:pad-string "0"))]
-         [else (values 'pinyin "shejibaogao")]))
+         [(12) (values 'pinyin-full "shejibaogao")]
+         [(13) (values 'pinyin-initials "sjbg")]
+         [else (values 'pinyin-miss "zqxmissing")]))
+     (define pinyin? (memq kind '(pinyin-full pinyin-initials pinyin-miss)))
      (define-values (actual ms)
        (timed
         (lambda ()
-          (if (eq? kind 'pinyin)
+          (if pinyin?
               (for/list ([id (in-list (file-segment-search-pinyin-ids restored q))])
-                (path id))
+                (file-segment-ref restored id))
               (file-segment-search restored q)))))
-     (unless (equal? actual (if (eq? kind 'pinyin) (pinyin-oracle q) (oracle q)))
+     (unless (equal? actual (if pinyin? (pinyin-oracle q) (oracle q)))
        (raise-user-error 'benchmark "full path oracle mismatch for ~s" q))
      (hash-update! samples kind (lambda (xs) (cons ms xs)) '()))
    (define all (apply append (hash-values samples)))
