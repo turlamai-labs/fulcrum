@@ -4,7 +4,11 @@ on:
     paths:
       - 'app/core/file-index-path-table.rkt'
       - 'app/core/file-index-segment.rkt'
+      - 'app/core/file-index-snapshot.rkt'
+      - 'app/core/file-index-comparison.rkt'
       - 'app/core/file-segment*.rkt'
+      - 'app/core/search-normalize.rkt'
+      - 'app/core/pinyin-data.rkt'
       - 'tests/file-index-*-test.rkt'
       - 'tests/file-segment*-test.rkt'
       - 'scripts/benchmark-file-segment-storage.rkt'
@@ -27,7 +31,7 @@ jobs:
           version: stable
           distribution: full
       - name: Validate persistent segment roundtrip
-        run: raco test tests/file-index-path-table-test.rkt tests/file-index-segment-test.rkt tests/file-index-short-search-test.rkt tests/file-segment-test.rkt tests/file-segment-storage-test.rkt
+        run: raco test tests/file-index-path-table-test.rkt tests/file-index-segment-test.rkt tests/file-index-short-search-test.rkt tests/file-segment-test.rkt tests/file-segment-storage-test.rkt tests/file-segment-pinyin-test.rkt tests/file-index-comparison-test.rkt
       - name: Benchmark one million synthetic paths
         shell: bash
         run: |
