@@ -12,14 +12,17 @@
 ;; deduplication and ranking are responsibilities of the catalog layer.
 (struct file-segment (paths names pinyin) #:transparent)
 (define (file-segment-pinyin-text name)
-  (string-join
-   (remove-duplicates
-    (append*
-     (for/list ([variant (in-list (pinyin-variants name))])
-       (filter (lambda (text) (not (string=? text "")))
-               (list (car variant) (cdr variant)))))
-    string=?)
-   (string #\nul)))
+  (define terms
+    (remove-duplicates
+     (append*
+      (for/list ([variant (in-list (pinyin-variants name))])
+        (filter (lambda (text) (not (string=? text "")))
+                (list (car variant) (cdr variant)))))
+     string=?))
+  (if (null? terms)
+      ""
+      (string-append (string #\nul)
+                     (string-join terms (string #\nul)))))
 
 (define (build-file-segment paths #:windows? [windows? #f])
   (define table (build-path-table paths #:windows? windows?))
