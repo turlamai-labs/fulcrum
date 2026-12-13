@@ -44,7 +44,7 @@
   (reverse
    (for/fold ([hits '()] [count 0] #:result hits)
              ([id (in-range entries)] #:break (= count 256))
-     (if (string-contains? (file-segment-pinyin-text (name id)) q)
+     (if (string-contains? (file-segment-pinyin-text (name id)) (file-segment-pinyin-query q))
          (values (cons (path id) hits) (add1 count))
          (values hits count)))))
 (define dir (make-temporary-file "fulcrum-full-index-bench-~a" 'directory))
