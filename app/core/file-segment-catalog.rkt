@@ -93,7 +93,7 @@
         (file-segment-search-pinyin-ids (part-segment p) query #:limit remaining))
       (values (for/fold ([out hits]) ([id (in-list local)])
                 (cons (+ (part-base p) id) out))
-              (- remaining (length local))))
+              (- remaining (length local)))))
   (reverse hits))
 
 (define (segment-catalog-search idx query #:limit [limit 256])
