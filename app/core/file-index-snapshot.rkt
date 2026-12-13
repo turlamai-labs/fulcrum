@@ -65,6 +65,7 @@
      (define base-hits
        (filter (lambda (id) (not (hash-has-key? changes id)))
                (segment-catalog-search-ids base query #:limit (+ limit overridden))))
+     (define folded (string-foldcase query))
      (define overlay-hits
        (for/list ([(id path) (in-hash changes)]
                   #:when (and path
@@ -90,7 +91,6 @@
        (filter (lambda (id) (not (hash-has-key? changes id)))
                (segment-catalog-search-pinyin-ids base query
                                                   #:limit (+ limit overridden))))
-     (define folded (string-foldcase query))
      (define overlay-hits
        (for/list ([(id path) (in-hash changes)]
                   #:when (and path
