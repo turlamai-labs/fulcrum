@@ -1,5 +1,5 @@
 #lang racket/base
-(require rackunit racket/file
+(require rackunit racket/file racket/string
          "../app/core/file-segment.rkt"
          "../app/core/file-segment-storage.rkt")
 (test-case "full pinyin and initials are searchable without changing literal paths"
@@ -9,6 +9,9 @@
       "/docs/report.txt"
       "/docs/中文设计说明.pdf"))
   (define index (build-file-segment paths))
+  (check-true
+   (string-contains? (file-segment-pinyin-text "报告.txt")
+                     (file-segment-pinyin-query "baogao")))
   (check-equal? (file-segment-search-pinyin-ids index "baogao") '(0))
   (check-equal? (file-segment-search-pinyin-ids index "bg") '(0))
   (check-equal? (file-segment-search-pinyin-ids index "gao") '())
