@@ -38,7 +38,7 @@
       (bytes-set! corrupt 32 (bitwise-xor (bytes-ref corrupt 32) 1))
       (reject corrupt)
       (define wrong-version (bytes-copy original))
-      ;; ASCII '9' is unsupported by both V1 and V2 readers.
+      ;; ASCII '9' is unsupported by all supported readers.
       (bytes-set! wrong-version 7 57)
       (reject wrong-version)
       (with-check-info (['phase "replace rejected corrupt index with empty index"])
