@@ -19,7 +19,7 @@
        (filter (lambda (text) (not (string=? text "")))
                (list (car variant) (cdr variant)))))
     string=?)
-   (string #\\nul)))
+   (string #\nul)))
 
 (define (build-file-segment paths #:windows? [windows? #f])
   (define table (build-path-table paths #:windows? windows?))
@@ -39,7 +39,7 @@
 (define (file-segment-search-ids index query #:limit [limit 256])
   (segment-infix-search (file-segment-names index) query #:limit limit))
 (define (file-segment-pinyin-query query)
-  (string-append (string #\\nul) (string-foldcase query)))
+  (string-append (string #\nul) (string-foldcase query)))
 (define (file-segment-search-pinyin-ids index query #:limit [limit 256])
   (if (string=? query "")
       '()
