@@ -3,8 +3,8 @@
 (require racket/list racket/string racket/generator "file-segment-catalog.rkt" "file-segment.rkt")
 (provide make-index-snapshot snapshot-count snapshot-ref
          snapshot-add snapshot-delete snapshot-rename
-         snapshot-search-ids snapshot-search snapshot-next-ordinal
-         in-snapshot-live-paths)
+         snapshot-search-ids snapshot-search snapshot-search-pinyin-ids snapshot-next-ordinal
+         snapshot-overlay-count in-snapshot-live-paths)
 
 (struct snapshot (base changes next-id live windows?) #:transparent)
 
@@ -12,6 +12,7 @@
   (snapshot base (hash) (segment-catalog-count base)
             (segment-catalog-count base) windows?))
 (define (snapshot-count s) (snapshot-live s))
+(define (snapshot-overlay-count s) (hash-count (snapshot-changes s)))
 (define (snapshot-ref s id)
   (unless (and (exact-nonnegative-integer? id) (< id (snapshot-next-id s)))
     (raise-argument-error 'snapshot-ref "valid snapshot ordinal" id))
@@ -75,6 +76,32 @@
          id))
      (define ordered (sort (append base-hits overlay-hits) <))
      (take ordered (min limit (length ordered)))]))
+
+(define (snapshot-search-pinyin-ids s query #:limit [limit 256])
+  (unless (exact-nonnegative-integer? limit)
+    (raise-argument-error 'snapshot-search-pinyin-ids "exact-nonnegative-integer?" limit))
+  (cond
+    [(or (zero? limit) (string=? query "")) '()]
+    [else
+     (define changes (snapshot-changes s))
+     (define base (snapshot-base s))
+     (define base-count (segment-catalog-count base))
+     (define overridden
+       (for/sum ([id (in-hash-keys changes)] #:when (< id base-count)) 1))
+     (define base-hits
+       (filter (lambda (id) (not (hash-has-key? changes id)))
+               (segment-catalog-search-pinyin-ids base query
+                                                  #:limit (+ limit overridden))))
+     (define overlay-hits
+       (for/list ([(id path) (in-hash changes)]
+                  #:when (and path
+                              (string-contains?
+                               (file-segment-pinyin-text
+                                (basename path (snapshot-windows? s)))
+                               (file-segment-pinyin-query query))))
+         id))
+     (take (sort (append base-hits overlay-hits) <)
+           (min limit (+ (length base-hits) (length overlay-hits))))]))
 
 (define (snapshot-search s query #:limit [limit 256])
   (for/list ([id (in-list (snapshot-search-ids s query #:limit limit))])
