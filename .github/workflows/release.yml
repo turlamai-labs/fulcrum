@@ -98,9 +98,13 @@ jobs:
             echo "$workflow: trusted green run found for $GITHUB_SHA"
           done
 
+  dmg-background:
+    needs: validate
+    uses: ./.github/workflows/dmg-background.yml
+
   package:
     name: Package (${{ matrix.platform }}-${{ matrix.arch }})
-    needs: validate
+    needs: [validate, dmg-background]
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -201,15 +205,19 @@ jobs:
       - name: Version preflight (VERSION == rivet.rktd == tag)
         run: bash scripts/check-release-version.sh "${{ github.ref_name }}"
         shell: bash
-      # Like Taskly, generate a 2x Finder DMG background before packaging.
-      # Rivet v0.12.0 uses it to stage an Applications alias, set the icon
-      # positions, and show the "drag to install" layout.
-      - name: Render macOS drag-to-install DMG backdrop
+      # Both macOS architectures consume the same validated 660x400 PNG.
+      # Do not install Homebrew rendering dependencies on Intel runners.
+      - name: Download validated Finder DMG artwork
+        if: matrix.platform == 'macos'
+        uses: actions/download-artifact@v4
+        with:
+          name: fulcrum-dmg-background
+          path: assets
+      - name: Verify macOS Finder DMG artwork
         if: matrix.platform == 'macos'
         shell: bash
         run: |
-          brew install librsvg
-          bash scripts/render-dmg-background.sh
+          (cd assets && shasum -a 256 -c dmg-background.sha256)
           python3 scripts/check-macos-dmg-layout.py
       # Family two-step credential supply (turlamai/taskly#122 template).
       # Secrets-driven, so PR jobs and any run without credentials simply

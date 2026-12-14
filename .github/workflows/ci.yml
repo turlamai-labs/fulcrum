@@ -24,6 +24,9 @@ env:
   # branded-DMG signature preservation, and macOS update rollback safety.
   RIVET_PIN: 0db8b76396f70dde6d0a9c7935a0bd91d8c066f3
 jobs:
+  dmg-background:
+    uses: ./.github/workflows/dmg-background.yml
+
   backend:
     name: Backend tests (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
@@ -201,6 +204,7 @@ jobs:
     # Source-by-source swift-frontend checks cannot resolve cross-file symbols,
     # the generated client, Rivet packages, or the embedded Racket framework.
     name: macOS host (official build)
+    needs: dmg-background
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
@@ -215,10 +219,14 @@ jobs:
           racket -e '(dynamic-require (quote db) #f)' || raco pkg install --auto --no-docs db-lib
           raco pkg install --auto --no-docs 'https://github.com/turlamai/rivet.git#${{ env.RIVET_PIN }}'
         shell: bash
+      - name: Download validated Finder DMG artwork
+        uses: actions/download-artifact@v4
+        with:
+          name: fulcrum-dmg-background
+          path: assets
       - name: Verify macOS Finder DMG artwork
         run: |
-          brew install librsvg
-          bash scripts/render-dmg-background.sh
+          (cd assets && shasum -a 256 -c dmg-background.sha256)
           python3 scripts/check-macos-dmg-layout.py
         shell: bash
       - name: Native update policy regression

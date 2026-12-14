@@ -1,0 +1,36 @@
+name: Render Finder DMG artwork
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  render:
+    name: Render Finder DMG artwork (Apple Silicon)
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install SVG renderer if needed
+        shell: bash
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+        run: |
+          if ! command -v rsvg-convert >/dev/null 2>&1; then
+            brew install librsvg
+          fi
+      - name: Render and validate the existing artwork
+        shell: bash
+        run: |
+          bash scripts/render-dmg-background.sh
+          python3 scripts/check-macos-dmg-layout.py
+          (cd assets && shasum -a 256 dmg-background.png > dmg-background.sha256)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fulcrum-dmg-background
+          path: |
+            assets/dmg-background.png
+            assets/dmg-background.sha256
+          if-no-files-found: error
