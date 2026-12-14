@@ -149,6 +149,7 @@ def main():
     for path in (
         Path(".github/workflows/release.yml"),
         Path(".github/workflows/version-release.yml"),
+        Path(".github/workflows/dmg-background.yml"),
     ):
         try:
             validate(path.read_text(encoding="utf-8"))
