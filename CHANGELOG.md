@@ -6,6 +6,31 @@ independently per platform packaging run.
 
 ## [Unreleased]
 
+## [0.19.5] - 2026-12-15
+
+This version supersedes the unpublished v0.19.4 tag, whose Intel macOS
+packaging was cancelled twice during Homebrew dependency source builds.
+The existing tag is unchanged. It includes the changes listed under
+0.19.4 below, plus the following changes.
+
+### Fixed
+
+- Clipboard history recovery repairs duplicate item identities and missing
+  metadata while preserving entries, pin state and persistence (#271).
+
+### Internal
+
+- Experimental file index: ranked shadow comparisons, persisted pinyin
+  postings (segment V3), and compaction maintenance hints (#282, #283,
+  #280). SQLite remains the production search source; the new index is
+  not enabled for serving results.
+- Release workflow validation and exact release-PR authorization
+  (#255, #279).
+- Generate and validate Finder DMG artwork once on Apple Silicon, then
+  verify and reuse the same artifact for both macOS architectures
+  (#284). Existing package, code-signing, notarization and signed-update
+  requirements remain unchanged.
+
 ## [0.19.4] - 2026-12-10
 
 ### Added
