@@ -113,6 +113,12 @@ durability. The checksum is not authentication. Loading validates and copies
 individual sections; it is not memory mapping. SQLite remains authoritative;
 no production search routing has changed.
 
+The experimental store binds every ordinal mutation to the generation
+captured by the reader. Compaction assigns new ordinals; a delayed mutation
+from a previous generation is rejected before WAL append, even when its
+numeric ordinal is valid in the new generation. The owner must resolve
+the path again against the current snapshot rather than replay a stale ID.
+
 Reproduce the full synthetic path workload with:
 
 ```sh
