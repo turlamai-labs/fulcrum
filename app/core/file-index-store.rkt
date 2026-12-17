@@ -51,10 +51,17 @@
 (define (index-store-current store)
   (with-active-store store 'index-store-current
     (lambda () (journal-current (index-store-journal store)))))
-(define (index-store-apply! store change)
+;; Ordinals are generation-local. Require the generation captured with
+;; the reader's snapshot, not the generation of a newly opened store.
+;; Reject stale work before touching the journal or poisoning its state.
+(define (index-store-apply! store generation change)
   (with-active-store store 'index-store-apply!
     (lambda ()
       (assert-current-generation! store 'index-store-apply!)
+      (unless (and (bytes? generation)
+                   (bytes=? generation
+                            (index-manifest-generation (index-store-manifest store))))
+        (raise-user-error 'index-store-apply! "mutation belongs to a different generation"))
       (journal-apply! (index-store-journal store) change))))
 (define (index-store-recover! store)
   (with-active-store store 'index-store-recover!

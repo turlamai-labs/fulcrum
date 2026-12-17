@@ -22,11 +22,11 @@
     (lambda (dir)
       (define a (create-index-generation! dir '("/old.txt" "/keep.txt") #:batch-size 1))
       (define old (open-index-store dir))
-      (index-store-apply! old (wal-change 'delete 0 #f))
+      (index-store-apply! old (index-manifest-generation (index-store-manifest old)) (wal-change 'delete 0 #f))
       (define old-view (index-store-current old))
       (define fresh (index-store-compact! old #:batch-size 1))
       (define b (index-store-manifest fresh))
-      (index-store-apply! fresh (wal-change 'add 1 "/new.txt"))
+      (index-store-apply! fresh (index-manifest-generation (index-store-manifest fresh)) (wal-change 'add 1 "/new.txt"))
       ;; Both owners are quiescent for maintenance.
       (define current-files (cons "manifest.bin" (generation-files b)))
       (define current-bytes
