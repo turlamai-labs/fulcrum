@@ -42,7 +42,7 @@ The existing tag is unchanged. It includes the changes listed under
   not enabled for serving results.
 - Release workflow validation and exact release-PR authorization
   (#255, #279).
-- Generate and validate Finder DMG artwork once on Apple Silicon, then
+- Generate and validate Finder DMG artwork once on Linux, then
   verify and reuse the same artifact for both macOS architectures
   (#284). Existing package, code-signing, notarization and signed-update
   requirements remain unchanged.
