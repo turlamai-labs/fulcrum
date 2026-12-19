@@ -952,6 +952,7 @@ void SettingsWindow::ShowBindings(
     });
     row.Children().Append(save);
     mxc::Button clear;
+    mxa::AutomationProperties::SetAutomationId(clear, to_wide("command-clear-" + id));
     clear.Content(winrt::box_value(tr("settings.commands.clear")));
     clear.Click([weak = get_weak(), id](auto const&, auto const&) {
       if (auto window = weak.get()) window->ClearBinding(id);

@@ -234,6 +234,31 @@ int main() {
   gtk_window_destroy(g_settings_form->window);
   delete g_settings_form;
   g_settings_form = nullptr;
+  {
+    auto row = command_row("sys.run:Example: name");
+    check(row.id == "sys.run" && row.arg == "Example: name",
+          "command binding splits only on its first colon");
+    HotkeySpec chord;
+    check(parse_hotkey("ctrl+alt+f8", chord) && portal_trigger(chord) == "CTRL+ALT+F8",
+          "portal command uses canonical modifiers and keysym");
+    apply_commands({{"win.left", "left", "ctrl+alt+f8"},
+                    {"win.right", "", "ctrl+alt+f9"},
+                    {"win.center", "center", ""}});
+    check(command_grabs.size() == 2 && command_notice.empty(),
+          "X11 acquires distinct command shortcuts and skips alias-only rows");
+    fulcrum::X11Hotkey probe;
+    check(probe.start(gdk_display_get_name(gdk_display_get_default()), [](Time) {}).empty()
+          && !probe.bind(chord.keysym, chord.mods).empty(),
+          "another client cannot claim a live command chord");
+    apply_commands({{"win.left", "", "alt+space"}});
+    check(command_grabs.empty() && !command_notice.empty(),
+          "command conflict cannot displace the summon shortcut");
+    check(probe.bind(chord.keysym, chord.mods).empty(),
+          "replacing a command releases its previous X11 grab");
+    apply_commands({});
+    check(command_grabs.empty() && command_notice.empty(),
+          "clearing bindings removes command grabs and stale diagnostics");
+  }
   // Recovery commands must survive desktop shortcut parsing even for an
   // AppImage outside PATH with whitespace, apostrophes and non-ASCII text.
   {

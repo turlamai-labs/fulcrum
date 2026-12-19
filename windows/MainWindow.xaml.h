@@ -7,6 +7,7 @@
 #include "UpdateWindow.h"
 #include "winui_window.hpp"
 
+#include <map>
 #include <memory>
 #include <string>
 #include <vector>
@@ -131,6 +132,12 @@ struct MainWindow : MainWindowT<MainWindow> {
   winrt::fire_and_forget InitializeBackendAsync();
   winrt::fire_and_forget SearchAsync(std::wstring const& query);
   void RunSelected();
+  void RunCommand(rivet_app::ResultRow row, std::string query);
+  void RefreshCommandHotkeys();
+  void ClearCommandHotkeys();
+  std::map<int, rivet_app::ResultRow> command_hotkeys_;
+  int next_command_slot_{0x1000};
+  std::uint64_t command_revision_{0};
   void ShowLauncher(bool reset_query = true);
   void HideLauncher();
   void ApplyLanguage();

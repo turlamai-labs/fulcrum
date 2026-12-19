@@ -1092,7 +1092,9 @@ winrt::fire_and_forget MainWindow::InitializeBackendAsync() {
       }
       dispatcher.TryEnqueue([weak, name, payload]() mutable {
         if (auto window = weak.get()) {
-          if (name == "copy-to-clipboard") {
+          if (name == "bindings-changed") {
+            window->RefreshCommandHotkeys();
+          } else if (name == "copy-to-clipboard") {
             window->WriteClipboardText(to_wide(payload));
             window->HideLauncher();
           } else if (name == "paste-to-frontmost") {
@@ -1519,6 +1521,12 @@ void MainWindow::HandleTrayMessage(std::uint32_t message, std::int64_t lParam,
 
 bool MainWindow::HandleHotkeyMessage(std::uint32_t, std::uint64_t wParam,
                                      std::int64_t) {
+  if (wParam >= 0x1000 && wParam < 0x7000) {
+    auto command = command_hotkeys_.find(static_cast<int>(wParam));
+    if (command == command_hotkeys_.end() || quitting_ || !api_) return false;
+    RunCommand(command->second, {});
+    return true;
+  }
   if (!hotkey_atom_ || wParam != static_cast<std::uint64_t>(hotkey_atom_)) {
     return false;
   }
@@ -1604,6 +1612,7 @@ void MainWindow::HideLauncher() { this->AppWindow().Hide(); }
 void MainWindow::QuitApplication() {
   if (quitting_) return;
   quitting_ = true;
+  ClearCommandHotkeys();
   std::fprintf(stderr, "quit: QuitApplication enter\n");
   std::fflush(stderr);
   // The update window hides on close; let an explicit quit close it for
@@ -1752,11 +1761,64 @@ void MainWindow::ApplyTheme(std::string const& theme) {
   }
 }
 
+void MainWindow::ClearCommandHotkeys() {
+  ++command_revision_;
+  auto hwnd = WindowHandle();
+  for (auto const& item : command_hotkeys_) {
+    if (hwnd) ::UnregisterHotKey(hwnd, item.first);
+  }
+  command_hotkeys_.clear();
+}
+
+void MainWindow::RefreshCommandHotkeys() {
+  if (!api_ || quitting_) return;
+  ClearCommandHotkeys();
+  auto revision = command_revision_;
+  auto weak = get_weak();
+  auto dispatcher = DispatcherQueue();
+  try {
+    (void)api_->bindings_list_async([weak, dispatcher, revision](auto result) {
+      dispatcher.TryEnqueue([weak, revision, result = std::move(result)] {
+        auto window = weak.get();
+        if (!window || window->quitting_ || revision != window->command_revision_) return;
+        auto hwnd = window->WindowHandle();
+        if (!hwnd || !result.succeeded()) {
+          window->SetStatusError(t("settings.commands.load-failed"));
+          return;
+        }
+        for (auto const& binding : result.get()) {
+          if (binding.size() < 3 || binding[2].empty()) continue;
+          rivet_app::ResultRow row;
+          auto const split = binding[0].find(':');
+          row.id = binding[0].substr(0, split);
+          if (split != std::string::npos) row.arg = binding[0].substr(split + 1);
+          if (row.id != "sys.run" && row.id.rfind("win.", 0) != 0) continue;
+          HotkeyBinding chord;
+          // Rotate IDs so messages queued before Clear cannot run a different command.
+          if (window->next_command_slot_ >= 0x7000) window->next_command_slot_ = 0x1000;
+          int const slot = window->next_command_slot_++;
+          if (!parse_hotkey(binding[2], chord) ||
+              window->command_hotkeys_.count(slot) ||
+              !::RegisterHotKey(hwnd, slot, chord.mods | MOD_NOREPEAT, chord.vk)) {
+            window->SetStatusError(t("settings.commands.rejected") + L" " + to_wide(binding[2]));
+            continue;
+          }
+          window->command_hotkeys_.emplace(slot, std::move(row));
+        }
+      });
+    });
+  } catch (std::exception const&) {
+    SetStatusError(t("settings.commands.load-failed"));
+  }
+}
+
 void MainWindow::ApplyHotkey(std::string const& spec) {
   HWND hwnd = WindowHandle();
   if (hwnd == nullptr) {
     return;
   }
+  // Summon has priority even if a command currently owns the new chord.
+  RefreshCommandHotkeys();
   // Alternate registration slots. Never release the working shortcut until
   // Windows has granted its replacement. Reapplying a saved chord is a no-op.
   auto bind = [&](UINT mods, UINT vk) {
@@ -2384,8 +2446,11 @@ void MainWindow::RunSelected() {
   if (index < 0 || index >= static_cast<int>(rows_.size()) || api_ == nullptr) {
     return;
   }
-  auto const row = rows_[static_cast<std::size_t>(index)];
+  RunCommand(rows_[static_cast<std::size_t>(index)],
+             to_utf8(std::wstring(QueryBox().Text())));
+}
 
+void MainWindow::RunCommand(rivet_app::ResultRow row, std::string query) {
   // Update-flow parity with macOS: all three update rows open the dedicated
   // update window (check first; download/install happen there). The launcher
   // never drives an update transfer from a row press.
@@ -2405,7 +2470,7 @@ void MainWindow::RunSelected() {
   // mid-repaint would open the search for an earlier tail. Re-run the
   // final query first, then act on the freshest row for this selection —
   // same id+title falls through to the new top row.
-  auto const query = to_utf8(std::wstring(QueryBox().Text()));
+  // A global shortcut supplies an empty query and bypasses row refresh.
 
   // Side effects (app launch, plugin run) belong off the UI thread; the
   // backend Events that follow drive the actual clipboard/URL work.

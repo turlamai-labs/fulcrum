@@ -18,6 +18,10 @@ public static class FulcrumNative {
     public static extern bool IsWindowVisible(IntPtr hwnd);
     [DllImport("user32.dll")]
     public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")]
+    public static extern bool RegisterHotKey(IntPtr hwnd, int id, uint mods, uint vk);
+    [DllImport("user32.dll")]
+    public static extern bool UnregisterHotKey(IntPtr hwnd, int id);
     [DllImport("user32.dll", SetLastError = true)]
     public static extern IntPtr SendMessage(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam);
     public delegate bool EnumWindowsProc(IntPtr hwnd, IntPtr lParam);
@@ -118,6 +122,8 @@ try {
     $env:FULCRUM_DATA_DIR = $data
     $env:FULCRUM_INSTANCE_ID = "site.jrtx.fulcrum.acceptance.$PID"
     $env:FULCRUM_ACCEPTANCE = '1'
+    # Isolated persisted binding. Its only target will be our disposable form.
+    Set-Content -LiteralPath (Join-Path $data 'command-bindings.json') -Encoding ascii -Value '[{"id":"win.left","hotkey":"ctrl+alt+f8"}]'
     Set-Clipboard -Value ''
     $process = Start-Process -FilePath $executable.FullName -PassThru `
         -WorkingDirectory $repo `
@@ -314,6 +320,30 @@ try {
         if (-not [FulcrumNative]::IsWindowVisible($mainHwnd)) { return $true }
         return $false
     })
+    $probeForm = [System.Windows.Forms.Form]::new()
+    try {
+        $probeForm.StartPosition = 'Manual'
+        $probeForm.Left = 110
+        $probeForm.Top = 130
+        $probeForm.Width = 310
+        $probeForm.Height = 210
+        $probeForm.Show()
+        $probeForm.Activate()
+        [void](Wait-Until 'test window active before global command' {
+            [System.Windows.Forms.Application]::DoEvents()
+            [FulcrumNative]::GetForegroundWindow() -eq $probeForm.Handle
+        })
+        $area = [System.Windows.Forms.Screen]::FromControl($probeForm).WorkingArea
+        [System.Windows.Forms.SendKeys]::SendWait('^%{F8}')
+        [void](Wait-Until 'saved global command tiles foreground test window' {
+            [System.Windows.Forms.Application]::DoEvents()
+            [Math]::Abs($probeForm.Width - $area.Width / 2) -le 3 -and
+                [Math]::Abs($probeForm.Left - $area.Left) -le 3 -and
+                -not [FulcrumNative]::IsWindowVisible($mainHwnd)
+        } -TimeoutSeconds 15)
+    } finally {
+        $probeForm.Dispose()
+    }
     for ($attempt = 1; $attempt -le 2; $attempt++) {
         if (-not [FulcrumNative]::PostMessage(
             $mainHwnd, [uint32]0x8007, [IntPtr]::Zero, [IntPtr]::Zero)) {
@@ -435,6 +465,18 @@ try {
         $title = Find-ById $settingsWindow 'settings-commands-title'
         if ($title -and -not $title.Current.IsOffscreen) { return $title }
         return $null
+    })
+    $clearBinding = Wait-Until 'clear left-window binding' {
+        Find-ById $settingsWindow 'command-clear-win.left'
+    }
+    $clearPattern = $clearBinding.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
+    $clearPattern.Invoke()
+    [void](Wait-Until 'bindings-changed releases Ctrl+Alt+F8 without restart' {
+        if ([FulcrumNative]::RegisterHotKey([IntPtr]::Zero, 1234, 3, 0x77)) {
+            [void][FulcrumNative]::UnregisterHotKey([IntPtr]::Zero, 1234)
+            return $true
+        }
+        return $false
     })
     # Native Workflow editor acceptance: create a persistent definition,
     # select it, add a real backend-validated step and dry-run with no effects.
@@ -672,7 +714,7 @@ try {
     [ordered]@{
         platform = 'windows'
         artifact = $executable.FullName
-        actions = @('set:QueryBox=12*12','typed-find:Downloads-file','open-file:foreground-and-repeat','frame:steady-height','press:Enter','about:while-launcher-hidden','about:close-and-reopen','settings:six-native-tabs-and-workflow-editor','settings:commands-editor','settings:local-login-registry-roundtrip','launch:background-secondary','launch:secondary','quit:acceptance-tray-path','launch:again','msi-rm:query-and-end-session')
+        actions = @('set:QueryBox=12*12','typed-find:Downloads-file','open-file:foreground-and-repeat','frame:steady-height','press:Enter','about:while-launcher-hidden','about:close-and-reopen','settings:six-native-tabs-and-workflow-editor','settings:commands-editor','command:tile-and-clear','settings:local-login-registry-roundtrip','launch:background-secondary','launch:secondary','quit:acceptance-tray-path','launch:again','msi-rm:query-and-end-session')
         assertions = @('no blank startup XAML frame','packaged WinUI window activated','QueryBox exposed through UI Automation','query crossed RVT1 into the embedded backend','native result list contains 144','typed find returns a real Downloads file row from the packaged Windows host','native file open and repeated activation bring the associated application to the foreground','window frame does not change height between calculator and file search','run-action emitted 144 to the native clipboard','tray About is a visible independent versioned window even while the launcher remains hidden','About can close and reopen without exiting the resident app','six native Settings destinations and visible Commands editor','dedicated update window opens independently, Close hides without quitting, and it reopens','native Start at login toggles HKCU Run and restores its prior value','login startup does not summon resident launcher','secondary exited without a phantom process','secondary summons primary','QuitApplication terminated primary normally','relaunch obtained same lease and painted the ready window','Restart Manager shutdown closes the hidden resident process normally')
     } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $output 'interaction-trace.json') -Encoding utf8
 } finally {
