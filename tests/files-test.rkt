@@ -865,6 +865,30 @@
       (check-equal? (unbox log) '(("x" . #f))))
     (lambda () (engine-stop! engine))))
 
+(test-case "identical thin-page refresh does not schedule a repaint loop"
+  (define hit (list (cons "report.md" "/docs/report.md")))
+  (define done (make-async-channel 1))
+  (define nudges 0)
+  (define engine
+    (make-engine #:clipboard-store #f #:snippet-store #f #:plugin-manager #f
+                 #:file-search-os 'windows
+                 #:file-platform-search
+                 (recording-platform-search (box '()) done
+                                            #:catalog-hits hit #:platform-hits hit)
+                 #:file-catalog-nudge (lambda () (set! nudges (add1 nudges)))))
+  (dynamic-wind
+    void
+    (lambda ()
+      (find-rows engine "find report")
+      (check-equal? (sync/timeout 5 done) 'pass)
+      (let wait ([remaining 100])
+        (when (and (positive? remaining) (unbox (engine-file-platform engine)))
+          (sleep 0.02)
+          (wait (sub1 remaining))))
+      (check-false (unbox (engine-file-platform engine)))
+      (check-equal? nudges 0))
+    (lambda () (engine-stop! engine))))
+
 (test-case "the platform pass is debounced and latest-wins"
   (define log (box '()))
   (define done (make-async-channel 1))

@@ -1912,30 +1912,23 @@ void MainWindow::DismissDetailPanel() {
 }
 
 void MainWindow::RefreshForRevision() {
-  // Catalog batches nudge roughly every 750 ms. A 400-ms revision
-  // timer started another query BEFORE the prior Windows PowerShell search
-  // returned; each new generation discarded the prior answer, so typing
-  // 'find <name>' could display no files for the entire catalog crawl.
-  // Wait for a genuine quiet period (> the batch cadence), and never
-  // invalidate an in-flight answer to the SAME on-screen query here.
-  // Only a user edit should invalidate its prior query immediately.
-  if (query_timer_.IsRunning()) return;
+  // Do not restart a running timer. Batches arrive every 750 ms and
+  // restarting a 1200 ms timer postponed all results until the scan ended.
+  if (quitting_ || actions_mode_ || query_timer_.IsRunning() ||
+      revision_timer_.IsRunning()) return;
   revision_timer_.Interval(std::chrono::milliseconds{1200});
-  revision_timer_.Stop();
   revision_timer_.Start();
 }
 
 void MainWindow::OnRevisionTimerTick(
     winrt::Windows::Foundation::IInspectable const&,
     winrt::Windows::Foundation::IInspectable const&) {
-  // Never invalidate an in-flight answer to the same on-screen query:
-  // SearchAsync bumps the generation, so refreshing while an answer is
-  // still travelling discards it. During the initial catalog crawl that
-  // starvation could last the whole crawl — the first paint never
-  // happened, and with the old summon gate every hotkey/second-launch
-  // summon silently no-oped. Skip this tick; the next revision nudge
-  // (including the crawl's final forced one) reschedules the refresh.
-  if (search_in_flight_generation_.load() != 0) return;
+  if (quitting_ || actions_mode_ || query_timer_.IsRunning()) return;
+  // Preserve even the final revision if an earlier query is still pending.
+  if (search_in_flight_generation_.load() != 0) {
+    revision_timer_.Start();
+    return;
+  }
   SearchAsync(std::wstring(QueryBox().Text()));
 }
 
@@ -2003,6 +1996,7 @@ void MainWindow::QueryBox_TextChanged(
   // Invalidate any previous response immediately, even during debounce.
   // Coalescing edits prevents overlapping PowerShell searches for prefixes.
   search_generation_.fetch_add(1);
+  revision_timer_.Stop();
   query_timer_.Stop();
   query_timer_.Start();
 }
@@ -2211,7 +2205,7 @@ bool rows_identical(std::vector<rivet_app::ResultRow> const& a,
     auto const& y = b[i];
     if (x.id != y.id || x.title != y.title || x.subtitle != y.subtitle ||
         x.kind != y.kind || x.arg != y.arg || x.icon != y.icon ||
-        x.hint != y.hint || x.badge != y.badge) {
+        x.hint != y.hint || x.badge != y.badge || x.meta != y.meta) {
       return false;
     }
   }

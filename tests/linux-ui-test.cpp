@@ -537,6 +537,26 @@ int main() {
   check(gtk_widget_get_visible(GTK_WIDGET(launcher.window)),
         "explicit --toggle summons a hidden launcher");
 
+  launcher.rows = {parse_row({"file.open", "first", "", "File", "/first", "", "", ""}),
+                   parse_row({"file.open", "second", "", "File", "/second", "", "", ""})};
+  launcher.refresh_results("/second", "file.open");
+  Launcher::SearchOutcome update;
+  update.ok = true;
+  update.revision = true;
+  update.rows = launcher.rows;
+  update.rows.insert(update.rows.begin(),
+      parse_row({"file.open", "third", "", "File", "/third", "", "", ""}));
+  launcher.apply_search(std::move(update));
+  auto* kept = gtk_list_box_get_selected_row(launcher.results);
+  check(kept && gtk_list_box_row_get_index(kept) == 2,
+        "revision preserves the selected file after a new higher-ranked hit");
+  launcher.refresh_for_revision();
+  auto scheduled = launcher.search_source;
+  launcher.refresh_for_revision();
+  check(scheduled != 0 && scheduled == launcher.search_source,
+        "repeated revisions do not restart a scheduled refresh");
+  if (scheduled) g_source_remove(scheduled);
+  launcher.search_source = 0;
   g_x11_hotkey.stop();
   launcher.tray.reset();
   launcher.stop_backend();

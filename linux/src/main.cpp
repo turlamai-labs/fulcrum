@@ -1132,6 +1132,7 @@ struct Launcher {
   GtkApplication* app{nullptr};
   std::vector<ResultRow> rows;
   guint search_source{0};
+  bool search_pending{false};
   guint focus_loss_source{0};
   // Focus-loss dismissal starts only after the compositor has activated this
   // presentation at least once. Wayland may report a newly presented surface
@@ -1289,20 +1290,18 @@ struct Launcher {
     gtk_widget_set_visible(detail_panel, FALSE);
   }
 
-  // The backend bumped search-revision (FPP2 daemon push): refresh the
-  // rows for whatever query is on screen, debounced through the same
-  // 120 ms path as typing.
+  // Coalesce revisions without delaying typing or invalidating the
+  // current answer. A final revision during a slow search still gets a turn.
   void refresh_for_revision() {
-    if (search_source != 0) {
-      g_source_remove(search_source);
-    }
-    search_source =
-        g_timeout_add(250, [](gpointer) -> int {
-          Launcher& l = Launcher::instance();
-          l.search_source = 0;
-          l.run_search(gtk_editable_get_text(GTK_EDITABLE(l.search)));
-          return G_SOURCE_REMOVE;
-        }, nullptr);
+    if (search_source || actions_mode || shutting_down.load()) return;
+    search_source = g_timeout_add(250, [](gpointer) -> int {
+      auto& l = Launcher::instance();
+      if (l.search_pending && !l.shutting_down.load()) return G_SOURCE_CONTINUE;
+      l.search_source = 0;
+      if (!l.actions_mode && !l.shutting_down.load())
+        l.run_search(gtk_editable_get_text(GTK_EDITABLE(l.search)), {}, true);
+      return G_SOURCE_REMOVE;
+    }, nullptr);
   }
 
   struct HostSettings {
@@ -1610,9 +1609,11 @@ struct Launcher {
     std::vector<ResultRow> rows;
     std::string error;
     std::string selected_arg;
+    bool revision{false};
   };
 
-  void run_search(std::string const& query, std::string selected_arg = {}) {
+  void run_search(std::string const& query, std::string selected_arg = {},
+                  bool revision = false) {
     if (api == nullptr || shutting_down.load(std::memory_order_acquire)) {
       return;
     }
@@ -1620,6 +1621,8 @@ struct Launcher {
     auto* boxed = new SearchOutcome;
     boxed->generation = search_generation.fetch_add(1) + 1;
     boxed->selected_arg = std::move(selected_arg);
+    boxed->revision = revision;
+    search_pending = true;
     std::thread([api_raw, query, boxed]() mutable {
       try {
         for (auto const& cells : api_raw->search(query).get()) {
@@ -1634,6 +1637,7 @@ struct Launcher {
             static_cast<SearchOutcome*>(user_data));
         Launcher& launcher = Launcher::instance();
         if (job->generation == launcher.search_generation.load()) {
+          launcher.search_pending = false;
           launcher.apply_search(std::move(*job));
         }
         return G_SOURCE_REMOVE;
@@ -1642,13 +1646,27 @@ struct Launcher {
   }
 
   void apply_search(SearchOutcome result) {
+    if (result.revision && actions_mode) return;
     if (!result.ok) {
       set_status("Search failed: " + result.error);
       finish_initial_presentation();
       return;
     }
+    std::string selected_id = "settings.set";
+    if (result.revision) {
+      // Read selection at paint time: keyboard navigation can continue
+      // while the backend is returning the next batch.
+      auto* selected = gtk_list_box_get_selected_row(results);
+      int index = selected ? gtk_list_box_row_get_index(selected) : -1;
+      if (index >= 0 && index < static_cast<int>(rows.size())) {
+        auto const& row = rows[static_cast<std::size_t>(index)];
+        selected_id = row.id;
+        result.selected_arg = row.arg;
+      }
+    }
     rows = std::move(result.rows);
-    refresh_results(result.selected_arg);
+    refresh_results(result.selected_arg, selected_id);
+    if (result.revision) scroll_to_selection();
     finish_initial_presentation();
   }
 
@@ -6119,6 +6137,9 @@ void on_search_changed(GtkSearchEntry*, gpointer) {
   if (launcher.search_source != 0) {
     g_source_remove(launcher.search_source);
   }
+  // A result for the previous text must not paint during debounce.
+  launcher.search_generation.fetch_add(1);
+  launcher.search_pending = false;
   // Debounce fast typing.
   launcher.search_source =
       g_timeout_add(120, [](gpointer) -> int {

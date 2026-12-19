@@ -178,10 +178,26 @@ try {
     New-Item -ItemType Directory -Force -Path $fixtureDir | Out-Null
     $fixtureName = "fulcrum-typed-find-$PID.txt"
     $fixturePath = Join-Path $fixtureDir $fixtureName
-    $warmName = "fulcrum-warm-$PID 文档 #1.txt"
+    $warmName = "fulcrum-warm-$PID-$([guid]::NewGuid().ToString('N').Substring(0, 6)) 文档 #1.txt"
+    $warmCreated = $false
     $warmPath = Join-Path $fixtureDir $warmName
     $initialPanelHeight = $window.Current.BoundingRectangle.Height
     try {
+        # Prefer an actual second fixed drive on hosted runners. A unique
+        # file at its root is outside every user-folder fallback. Never
+        # assume a drive letter, change indexing services or mount media.
+        if ($env:GITHUB_ACTIONS -eq 'true') {
+            $other = [System.IO.DriveInfo]::GetDrives() | Where-Object {
+                $_.DriveType -eq 'Fixed' -and $_.IsReady -and
+                $_.Name -ne [System.IO.Path]::GetPathRoot($fixtureDir)
+            } | Select-Object -First 1
+            if ($other) { $warmPath = Join-Path $other.Name $warmName }
+        }
+        $warmRoot = [System.IO.Path]::GetPathRoot($warmPath)
+        Write-Output "e2e: warm file root $warmRoot, home root $([System.IO.Path]::GetPathRoot($fixtureDir))"
+        $stream = [System.IO.File]::Open($warmPath, [System.IO.FileMode]::CreateNew)
+        $stream.Dispose()
+        $warmCreated = $true
         Set-Content -LiteralPath $warmPath -Value 'warm activation fixture' -Encoding utf8
         Set-Content -LiteralPath $fixturePath -Value 'packaged search fixture' -Encoding utf8
         $query.SetFocus()
@@ -266,7 +282,7 @@ try {
         Save-AccessibilitySnapshot $window (Join-Path $output 'file-search-failure-accessibility.json')
         throw
     } finally {
-        Remove-Item -LiteralPath $warmPath -Force -ErrorAction SilentlyContinue
+        if ($warmCreated) { Remove-Item -LiteralPath $warmPath -Force -ErrorAction SilentlyContinue }
         Remove-Item -LiteralPath $fixturePath -Force -ErrorAction SilentlyContinue
     }
 
@@ -738,6 +754,8 @@ try {
     [ordered]@{
         platform = 'windows'
         artifact = $executable.FullName
+        warmFileRoot = $warmRoot
+        homeFileRoot = [System.IO.Path]::GetPathRoot($fixtureDir)
         actions = @('set:QueryBox=12*12','typed-find:Downloads-file','open-file:foreground-and-repeat','frame:steady-height','press:Enter','about:while-launcher-hidden','about:close-and-reopen','settings:six-native-tabs-and-workflow-editor','settings:commands-editor','command:tile-and-clear','settings:local-login-registry-roundtrip','launch:background-secondary','launch:secondary','quit:acceptance-tray-path','launch:again','resident:65s-hotkey-and-clipboard','msi-rm:query-and-end-session')
         assertions = @('no blank startup XAML frame','packaged WinUI window activated','QueryBox exposed through UI Automation','query crossed RVT1 into the embedded backend','native result list contains 144','typed find returns a real Downloads file row from the packaged Windows host','native file open and repeated activation bring the associated application to the foreground','window frame does not change height between calculator and file search','run-action emitted 144 to the native clipboard','tray About is a visible independent versioned window even while the launcher remains hidden','About can close and reopen without exiting the resident app','six native Settings destinations and visible Commands editor','dedicated update window opens independently, Close hides without quitting, and it reopens','native Start at login toggles HKCU Run and restores its prior value','login startup does not summon resident launcher','secondary exited without a phantom process','secondary summons primary','QuitApplication terminated primary normally','relaunch obtained same lease and painted the ready window','Restart Manager shutdown closes the hidden resident process normally')
     } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $output 'interaction-trace.json') -Encoding utf8
