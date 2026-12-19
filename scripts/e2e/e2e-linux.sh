@@ -15,7 +15,8 @@ export GDK_BACKEND=wayland GTK_A11Y=atspi NO_AT_BRIDGE=0 LANG=C.UTF-8
 export FULCRUM_ACCEPTANCE_HOTKEY=1
 export FULCRUM_ACCEPTANCE_EXECUTABLE="$executable"
 unset DISPLAY
-mkdir -p "$HOME" "$FULCRUM_DATA_DIR" "$XDG_RUNTIME_DIR"; chmod 700 "$XDG_RUNTIME_DIR"
+mkdir -p "$HOME/Downloads/项目" "$FULCRUM_DATA_DIR" "$XDG_RUNTIME_DIR"; chmod 700 "$XDG_RUNTIME_DIR"
+printf '%s\n' fixture > "$HOME/Downloads/项目/fulcrumcatalogprobe 雷达.txt"
 # Weston's headless backend deliberately has no input seat, so it cannot
 # grant real keyboard focus. Nest the Wayland compositor in Xvfb instead:
 # Fulcrum still runs as a native Wayland client, while acceptance can verify
