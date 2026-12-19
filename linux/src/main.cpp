@@ -3117,7 +3117,7 @@ void settings_build() {
   // Commands is a real backend-owned editor, not just a placeholder label.
   auto* commands_page = make_page("commands", "settings.nav.commands");
   auto* commands = settings_section(commands_page, "settings.nav.commands");
-  settings_hint(commands, "settings.hint.commands");
+  settings_hint(commands, "settings.hint.commands.linux");
   auto* commands_list = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
   gtk_box_append(GTK_BOX(commands), commands_list);
   g_settings_form->commands_list = commands_list;
@@ -4835,7 +4835,7 @@ void apply_commands(BindingRows const& rows) {
   std::vector<rivet::system::GlobalShortcutSpec> shortcuts;
   for (auto const& [id, spec] : command_specs) {
     HotkeySpec chord;
-    if (!command_supported(id) || !parse_hotkey(spec, chord)) {
+    if (!command_supported(id) || !parse_hotkey(spec, chord) || id == "sys.run:") {
       report_commands(tr("settings.commands.rejected") + " " + spec);
       continue;
     }
@@ -6357,6 +6357,8 @@ void on_activate(GtkApplication* app, gpointer) {
   auto* status = gtk_label_new("Starting embedded Racket CS…");
   gtk_label_set_xalign(GTK_LABEL(status), 0.0);
   gtk_label_set_selectable(GTK_LABEL(status), TRUE);
+  gtk_label_set_wrap(GTK_LABEL(status), TRUE);
+  gtk_label_set_wrap_mode(GTK_LABEL(status), PANGO_WRAP_WORD_CHAR);
   gtk_widget_add_css_class(status, "fulcrum-status");
   gtk_widget_set_margin_start(status, 12);
   gtk_widget_set_margin_top(status, 6);

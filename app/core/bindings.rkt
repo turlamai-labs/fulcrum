@@ -25,6 +25,8 @@
          make-bindings-store
          bindings-list-all
          binding-set!
+         bindings-replace!
+         hotkey-identity
          binding-clear!
          binding-lookup
          binding-alias-for
@@ -55,6 +57,14 @@
 
 (define (valid-hotkey-spec? v)
   (and (string? v) (regexp-match? hotkey-regexp v)))
+
+;; All three native parsers use a modifier bitmask. Preserve the display
+;; spelling while comparing the actual chord, including platform synonyms.
+(define (hotkey-identity spec)
+  (sort (remove-duplicates
+         (for/list ([token (in-list (string-split spec "+"))])
+           (if (member token '("win" "cmd" "super")) "super" token)))
+        string<?))
 
 ;; ---- persistence ---------------------------------------------------------
 
@@ -107,15 +117,7 @@
 
 (define/contract (binding-set! store id alias hotkey)
   (-> bindings-store? string? (or/c string? #f) (or/c string? #f) binding?)
-  (unless (and (string? id) (non-empty-string? id))
-    (raise-argument-error 'binding-set! "non-empty string id" id))
-  (unless (or (not alias) (valid-alias? alias))
-    (raise-argument-error 'binding-set! "valid alias" alias))
-  (unless (or (not hotkey) (valid-hotkey-spec? hotkey))
-    (raise-argument-error 'binding-set! "valid hotkey" hotkey))
-  (unless (or alias hotkey)
-    (raise-argument-error 'binding-set! "an alias or a hotkey is required" id))
-  (define record (binding id alias hotkey))
+  (define record (validated-binding id alias hotkey))
   (call-with-semaphore
    (bindings-store-lock store)
    (lambda ()
@@ -125,6 +127,34 @@
      (persist-items! store next)
      (set-bindings-store-items! store next)
      record)))
+
+(define (validated-binding id alias hotkey)
+  (unless (and (string? id) (non-empty-string? id))
+    (raise-argument-error 'binding-set! "non-empty string id" id))
+  (unless (or (not alias) (valid-alias? alias))
+    (raise-argument-error 'binding-set! "valid alias" alias))
+  (unless (or (not hotkey) (valid-hotkey-spec? hotkey))
+    (raise-argument-error 'binding-set! "valid hotkey" hotkey))
+  (unless (or alias hotkey)
+    (raise-argument-error 'binding-set! "an alias or a hotkey is required" id))
+  (binding id alias hotkey))
+
+;; Import publishes one durable snapshot. No intermediate clear or partial
+;; command list can leak to another RPC or survive a failed write.
+(define/contract (bindings-replace! store rows)
+  (-> bindings-store? list? void?)
+  (define next
+    (for/hasheq ([row (in-list rows)])
+      (define record (apply validated-binding row))
+      (values (binding-key (binding-id record)) record)))
+  (unless (and (<= (hash-count next) max-bindings)
+               (= (hash-count next) (length rows)))
+    (raise-arguments-error 'bindings-replace! "duplicate or excessive commands"))
+  (call-with-semaphore
+   (bindings-store-lock store)
+   (lambda ()
+     (persist-items! store next)
+     (set-bindings-store-items! store next))))
 
 (define/contract (binding-clear! store id)
   (-> bindings-store? string? boolean?)

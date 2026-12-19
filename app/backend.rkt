@@ -373,8 +373,13 @@
            [else "system"])]
     [(hotkey)
      (let ([pos (index-of hotkey-cycle current)])
-       (if pos (list-ref hotkey-cycle (modulo (add1 pos) (length hotkey-cycle)))
-           (car hotkey-cycle)))]
+       (or (for/first ([offset (in-range 1 (add1 (length hotkey-cycle)))]
+                       #:do [(define candidate
+                               (list-ref hotkey-cycle
+                                         (modulo (+ (or pos -1) offset) (length hotkey-cycle))))]
+                       #:unless (hotkey-taken? (bindings!) candidate #f))
+             candidate)
+           current))]
     [(max-results)
      (let* ([cycle max-results-cycle]
             [pos (index-of cycle current)])
@@ -1396,8 +1401,8 @@
 (define (hotkey-taken? store hotkey except-id)
   (for/or ([b (in-list (bindings-list-all store))])
     (and (binding-hotkey b)
-         (string=? (binding-hotkey b) hotkey)
-         (not (string=? (binding-id b) except-id)))))
+         (equal? (hotkey-identity (binding-hotkey b)) (hotkey-identity hotkey))
+         (not (equal? (binding-id b) except-id)))))
 
 (define-rpc (bindings-commands : (List (List String)))
   (bindable-commands))
@@ -1424,7 +1429,8 @@
     [(and clean-alias (not (valid-alias? clean-alias))) #f]
     [(and clean-hotkey (not (valid-hotkey? clean-hotkey))) #f]
     ;; The summon hotkey belongs to the panel, never to one command.
-    [(and clean-hotkey (string=? clean-hotkey (settings-get (settings!) 'hotkey))) #f]
+    [(and clean-hotkey (equal? (hotkey-identity clean-hotkey)
+                              (hotkey-identity (settings-get (settings!) 'hotkey)))) #f]
     [(and clean-hotkey (hotkey-taken? store clean-hotkey id)) #f]
     [else
      (binding-set! store id clean-alias clean-hotkey)
@@ -1545,6 +1551,8 @@
   (with-handlers ([exn:fail:contract? (lambda (_) #f)]
                   [exn:fail? (lambda (_) #f)])
     (define sym (string->symbol key))
+    (when (and (eq? sym 'hotkey) (hotkey-taken? (bindings!) value #f))
+      (raise-arguments-error 'settings-set "shortcut already bound"))
     (settings-set! (settings!) sym (coerce-setting-value key value))
     (settings-applied! sym)
     #t))
@@ -1656,6 +1664,7 @@
         (define-values (snippets quicklinks) (export-stores))
         (transfer-apply! (settings!) (bindings!) snippets quicklinks plan
                          (lambda (key) (settings-applied! key)))
+        (when (assq 'commands plan) (bindings-changed ""))
         (string-append "applied:" (plan-summary plan)))
       (string-append "plan:" (plan-summary plan))))
 

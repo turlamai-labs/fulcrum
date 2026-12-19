@@ -38,6 +38,22 @@
      (check-equal? (binding-alias (binding-lookup reloaded "win.left")) "lh")
      (check-equal? (length (bindings-list-all reloaded)) 2))))
 
+(test-case "command shortcut identity and atomic replacement"
+  (check-equal? (hotkey-identity "cmd+alt+k") (hotkey-identity "alt+win+k"))
+  (check-not-equal? (hotkey-identity "alt+shift+k") (hotkey-identity "alt+ctrl+k"))
+  (with-fresh-data-dir
+   (lambda ()
+     (define store (make-bindings-store))
+     (bindings-replace! store '(("win.left" "left" "ctrl+alt+l")))
+     (check-exn exn:fail?
+                (lambda ()
+                  (bindings-replace! store '(("win.right" "right" #f)
+                                             ("win.left" #f "invalid")))))
+     (check-equal? (bindings-list-all store) (bindings-list-all (make-bindings-store)))
+     (check-equal? (map binding-id (bindings-list-all store)) '("win.left"))
+     (bindings-replace! store '())
+     (check-equal? (bindings-list-all (make-bindings-store)) '()))))
+
 (test-case "binding validation"
   (with-fresh-data-dir
    (lambda ()

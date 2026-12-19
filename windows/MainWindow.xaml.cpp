@@ -38,6 +38,7 @@ namespace winrt::RivetHost::implementation {
 namespace {
 
 constexpr UINT kTrayCallbackMessage = WM_APP + 1;
+constexpr UINT_PTR kTrayRetryTimer = 0x46554352;
 constexpr UINT kTrayIconId = 0xF11D;
 constexpr int kTrayMenuOpen = 1;
 constexpr int kTrayMenuAbout = 2;
@@ -1327,6 +1328,14 @@ void MainWindow::FinishNativeSetup() {
                     [](HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam,
                        UINT_PTR, DWORD_PTR dwRefData) -> LRESULT {
                       auto* self = reinterpret_cast<MainWindow*>(dwRefData);
+                      static UINT const taskbar_created =
+                          ::RegisterWindowMessageW(L"TaskbarCreated");
+                      if (self && !self->quitting_ &&
+                          ((taskbar_created && msg == taskbar_created) ||
+                           (msg == WM_TIMER && wParam == kTrayRetryTimer))) {
+                        self->RestoreTray(hWnd);
+                        return 0;
+                      }
                       // MSI's Restart Manager uses ENDSESSION_CLOSEAPP to
                       // request a clean shutdown before replacing in-use
                       // files. A normal Alt+F4 stays hide-on-close; an
@@ -1435,13 +1444,7 @@ void MainWindow::FinishNativeSetup() {
   // Menu bar presence via the first-party tray surface: left click opens
   // the launcher, right click offers Open/Quit — the discoverable way in
   // when the hotkey is forgotten, and the only quit affordance.
-  HICON tray_hicon = ::LoadIconW(::GetModuleHandleW(nullptr),
-                                 MAKEINTRESOURCEW(1));
-  if (tray_hicon == nullptr) {
-    tray_hicon = ::LoadIconW(nullptr, IDI_APPLICATION);
-  }
-  tray_icon_ = std::make_unique<rivet::system::TrayIcon>(
-      hwnd, kTrayIconId, kTrayCallbackMessage, L"Fulcrum", tray_hicon);
+  RestoreTray(hwnd);
 
   AttachStatusBarCopyAffordance();
   InstallExpansionHook();
@@ -1455,6 +1458,27 @@ void MainWindow::FinishNativeSetup() {
       this->HideLauncher();
     }
   });
+}
+
+// Explorer can be absent during login, restart or an MSI handoff. Rivet
+// throws on NIM_ADD failure. Keep the lease, hotkey and event pump alive.
+void MainWindow::RestoreTray(HWND hwnd) {
+  ::KillTimer(hwnd, kTrayRetryTimer);
+  tray_icon_.reset();
+  HICON icon = ::LoadIconW(::GetModuleHandleW(nullptr), MAKEINTRESOURCEW(1));
+  if (!icon) icon = ::LoadIconW(nullptr, IDI_APPLICATION);
+  auto const warning = t("trayUnavailable");
+  try {
+    tray_icon_ = std::make_unique<rivet::system::TrayIcon>(
+        hwnd, kTrayIconId, kTrayCallbackMessage, L"Fulcrum", icon);
+    if (last_status_ == warning) SetStatusOk(t("readyStatus"));
+  } catch (std::exception const& error) {
+    if (last_status_ != warning) {
+      std::fprintf(stderr, "tray: registration failed: %s\n", error.what());
+      SetStatusError(warning);
+    }
+    ::SetTimer(hwnd, kTrayRetryTimer, 10000, nullptr);
+  }
 }
 
 void MainWindow::HandleTrayMessage(std::uint32_t message, std::int64_t lParam,
@@ -1627,6 +1651,7 @@ void MainWindow::QuitApplication() {
   g_expansion_window = nullptr;
   if (HWND hwnd = WindowHandle()) {
     auto const property = fulcrum::windows::InstanceProperty();
+    ::KillTimer(hwnd, kTrayRetryTimer);
     ::RemovePropW(hwnd, property.c_str());
     ::UnregisterHotKey(hwnd, kHotkeyIdPrimary);
     ::UnregisterHotKey(hwnd, kHotkeyIdFallback);

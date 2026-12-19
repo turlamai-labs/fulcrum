@@ -135,6 +135,7 @@ struct MainWindow : MainWindowT<MainWindow> {
   void RunCommand(rivet_app::ResultRow row, std::string query);
   void RefreshCommandHotkeys();
   void ClearCommandHotkeys();
+  void RestoreTray(HWND hwnd);
   std::map<int, rivet_app::ResultRow> command_hotkeys_;
   int next_command_slot_{0x1000};
   std::uint64_t command_revision_{0};

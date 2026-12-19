@@ -3,6 +3,7 @@ import argparse
 import json
 import os
 import subprocess
+import shlex
 import time
 from pathlib import Path
 
@@ -69,7 +70,27 @@ def main():
     application = wait_for("Fulcrum application", find_application)
     window = wait_for("Fulcrum frame", lambda: next((n for n in walk(application) if role(n) == "frame"), None))
     query = wait_for("FulcrumQuery", lambda: next((n for n in walk(window) if (n.name or "") == "FulcrumQuery"), None))
-    wait_for("embedded backend ready", lambda: contains(window, "Ready") or contains(window, "就绪"))
+    # A portal failure deliberately replaces Ready. In that case exercise
+    # the displayed workaround against this exact isolated package. The
+    # calculator result below always proves that the backend became ready.
+    wait_for("backend or shortcut status", lambda: any(
+        contains(window, marker) for marker in ("Ready", "就绪", "--toggle", "Summon hotkey:")))
+    if contains(window, "--toggle"):
+        executable = Path(os.environ["FULCRUM_ACCEPTANCE_EXECUTABLE"]).resolve()
+        command = shlex.quote(str(executable))
+        # GLib quotes even paths that would be safe bare words.
+        if command == str(executable):
+            command = "'" + command + "'"
+        assert contains(window, command + " --toggle"), "wrong packaged recovery command"
+        wait_for("initial panel focused", lambda: focused(query))
+        subprocess.run([str(executable), "--toggle"], check=True, timeout=15)
+        wait_for("toggle dismissed launcher", lambda: not find_application() or not focused(query))
+        subprocess.run([str(executable), "--toggle"], check=True, timeout=15)
+        application = wait_for("resident launcher resummoned", find_application)
+        window = wait_for("resummoned frame", lambda: next(
+            (n for n in walk(application) if role(n) == "frame"), None))
+        query = wait_for("resummoned query", lambda: next(
+            (n for n in walk(window) if (n.name or "") == "FulcrumQuery"), None))
     wait_for("summoned query focus", lambda: focused(query))
     # AT-SPI exposes and verifies focus, but Wayland intentionally rejects its
     # synthetic-key API. Send XTest input to the focused nested Weston window;

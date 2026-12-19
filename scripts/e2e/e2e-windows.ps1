@@ -693,6 +693,30 @@ try {
         if (-not [FulcrumNative]::IsWindowVisible($restartHwnd)) { return $true }
         return $false
     })
+    # Non-shell starts previously vanished after about one minute (#196).
+    # Keep the packaged process hidden through that window, then require a
+    # global summon, fresh RPC result and actual clipboard event (#213).
+    if ($process.WaitForExit(65000)) {
+        throw "direct relaunch silently exited with code $($process.ExitCode)"
+    }
+    $summon = if ($restartedStatus.Current.Name -match 'Ctrl\+Alt\+Space') { '^% ' } else { '% ' }
+    [System.Windows.Forms.SendKeys]::SendWait($summon)
+    [void](Wait-Until 'direct relaunch still responds to hotkey' {
+        [FulcrumNative]::GetForegroundWindow() -eq $restartHwnd
+    } -TimeoutSeconds 15)
+    $restartQuery = Find-ById $restarted 'QueryBox'
+    $restartQuery.SetFocus()
+    [System.Windows.Forms.SendKeys]::SendWait('^a')
+    [System.Windows.Forms.SendKeys]::SendWait('13*13')
+    [void](Wait-Until 'live backend after direct relaunch' {
+        Find-ByNameFragment (Find-ById $restarted 'ResultsList') '169'
+    })
+    Set-Clipboard -Value ''
+    [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
+    [void](Wait-Until 'RVT1 clipboard event after direct relaunch' {
+        $text = Get-Clipboard -Raw -ErrorAction SilentlyContinue
+        $text -and $text.TrimEnd() -eq '169' -and -not [FulcrumNative]::IsWindowVisible($restartHwnd)
+    })
     # WM_QUERYENDSESSION=0x11, WM_ENDSESSION=0x16,
     # ENDSESSION_CLOSEAPP=1. No other test process is targeted.
     $approved = [FulcrumNative]::SendMessage(
@@ -714,7 +738,7 @@ try {
     [ordered]@{
         platform = 'windows'
         artifact = $executable.FullName
-        actions = @('set:QueryBox=12*12','typed-find:Downloads-file','open-file:foreground-and-repeat','frame:steady-height','press:Enter','about:while-launcher-hidden','about:close-and-reopen','settings:six-native-tabs-and-workflow-editor','settings:commands-editor','command:tile-and-clear','settings:local-login-registry-roundtrip','launch:background-secondary','launch:secondary','quit:acceptance-tray-path','launch:again','msi-rm:query-and-end-session')
+        actions = @('set:QueryBox=12*12','typed-find:Downloads-file','open-file:foreground-and-repeat','frame:steady-height','press:Enter','about:while-launcher-hidden','about:close-and-reopen','settings:six-native-tabs-and-workflow-editor','settings:commands-editor','command:tile-and-clear','settings:local-login-registry-roundtrip','launch:background-secondary','launch:secondary','quit:acceptance-tray-path','launch:again','resident:65s-hotkey-and-clipboard','msi-rm:query-and-end-session')
         assertions = @('no blank startup XAML frame','packaged WinUI window activated','QueryBox exposed through UI Automation','query crossed RVT1 into the embedded backend','native result list contains 144','typed find returns a real Downloads file row from the packaged Windows host','native file open and repeated activation bring the associated application to the foreground','window frame does not change height between calculator and file search','run-action emitted 144 to the native clipboard','tray About is a visible independent versioned window even while the launcher remains hidden','About can close and reopen without exiting the resident app','six native Settings destinations and visible Commands editor','dedicated update window opens independently, Close hides without quitting, and it reopens','native Start at login toggles HKCU Run and restores its prior value','login startup does not summon resident launcher','secondary exited without a phantom process','secondary summons primary','QuitApplication terminated primary normally','relaunch obtained same lease and painted the ready window','Restart Manager shutdown closes the hidden resident process normally')
     } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $output 'interaction-trace.json') -Encoding utf8
 } finally {
