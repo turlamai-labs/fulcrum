@@ -9,6 +9,7 @@
 
 (require racket/bool
          racket/file
+         racket/generator
          racket/list
          racket/path
          racket/string
@@ -213,37 +214,29 @@
          (cons (path->string name-path)
                (path->string (simple-form-path path))))))
 
-(define (scan-root! index-path root generation cancel status-box
-                    indexed completed total batch-size list-directory on-progress)
+;; A single worker writes all roots. Each cursor yields after a full batch
+;; or a bounded number of directories, including empty/inaccessible trees.
+(define (scan-root! index-path root generation cancel batch-size list-directory committed!)
   (define batch '())
   (define batch-count 0)
-  (define count indexed)
   (define complete? #t)
-  (define (publish! state [error #f])
-    (set-box! status-box
-              (file-catalog-status state count completed total error)))
+  (define directories 0)
   (define (flush!)
     (when (pair? batch)
       (define hits (reverse batch))
       (unless (file-index-upsert-scan-hits!
                index-path (path->string root) generation hits)
         (error 'file-catalog "index batch write failed"))
-      (set! count (+ count batch-count))
+      (committed! batch-count)
       (set! batch '())
       (set! batch-count 0)
-      (publish! 'scanning)
-      ;; A new searchable batch should refresh the current query, without
-      ;; requiring the user to type another character.
-      (on-progress)
-      ;; Cooperatively yield between database batches so a large catalog does
-      ;; not monopolize the embedded backend while the user keeps typing.
       (sleep 0)))
   (let loop ([pending (list root)])
     (cond
-      [(cancelled? cancel) (values #f count)]
+      [(cancelled? cancel) 'cancelled]
       [(null? pending)
        (flush!)
-       (values (if complete? 'complete 'partial) count)]
+       (if complete? 'complete 'partial)]
       [else
        (define directory (car pending))
        (define rest (cdr pending))
@@ -262,10 +255,17 @@
                   (when hit
                     (set! batch (cons hit batch))
                     (set! batch-count (add1 batch-count))
-                    (when (>= batch-count batch-size) (flush!)))
+                    (when (>= batch-count batch-size)
+                      (flush!)
+                      (yield 'more)))
                   stack]
                  [else stack]))
              (begin (set! complete? #f) rest)))
+       (set! directories (add1 directories))
+       ;; Publish top-level files immediately, even on a nearly empty drive.
+       (when (or (= directories 1) (zero? (modulo directories 64)))
+         (flush!)
+         (yield 'more))
        (loop next)])))
 
 (define (start-file-catalog! index-path roots
@@ -314,28 +314,36 @@
          (define indexed 0)
          (define completed 0)
          (define partial? #f)
-         (for ([root (in-list normalized-roots)] #:break (cancelled? cancel))
-           (define generation
-             (+ (* 1000 (inexact->exact
-                         (floor (current-inexact-milliseconds))))
-                (random 1000)))
-           (hash-set! root-generations (path->string root) generation)
-           (set-box! status
-                     (file-catalog-status 'scanning indexed completed
-                                          (length normalized-roots) #f))
-           (define-values (outcome next-indexed)
-             (scan-root! index-path root generation cancel status
-                         indexed completed (length normalized-roots) batch-size
-                         list-directory notify-progress!))
-           (set! indexed next-indexed)
-           (case outcome
-             [(complete)
-              (unless (file-index-finish-scan!
-                       index-path (path->string root) generation)
-                (error 'file-catalog "index reconciliation failed"))
-              (set! completed (add1 completed))]
-             [(partial) (set! partial? #t)]
-             [else (void)]))
+         (define total (length normalized-roots))
+         (define (publish!)
+           (set-box! status (file-catalog-status 'scanning indexed completed total #f)))
+         (define (committed! size)
+           (set! indexed (+ indexed size))
+           (publish!)
+           (notify-progress!))
+         (define cursors
+           (for/list ([root (in-list normalized-roots)])
+             (define generation
+               (+ (* 1000 (inexact->exact (floor (current-inexact-milliseconds))))
+                  (random 1000)))
+             (hash-set! root-generations (path->string root) generation)
+             (generator ()
+               (case (scan-root! index-path root generation cancel batch-size
+                                 list-directory committed!)
+                 [(complete)
+                  (unless (file-index-finish-scan! index-path (path->string root) generation)
+                    (error 'file-catalog "index reconciliation failed"))
+                  (set! completed (add1 completed))
+                  (publish!)]
+                 [(partial) (set! partial? #t)])
+               'done)))
+         (publish!)
+         (let rotate ([active cursors])
+           (unless (or (null? active) (cancelled? cancel))
+             (rotate (for/list ([cursor (in-list active)]
+                                #:break (cancelled? cancel)
+                                #:when (eq? (cursor) 'more))
+                       cursor))))
          (set-box! status
                    (file-catalog-status
                     (cond [(cancelled? cancel) 'cancelled]

@@ -104,6 +104,30 @@
      (check-equal? (map car (file-index-search db "gamma" 8))
                    '("gamma-notes.md")))))
 
+(test-case "later roots publish before the first deep subtree is visited"
+  (with-temp-tree
+   (lambda (dir)
+     (define large (build-path dir "large"))
+     (define data (build-path dir "data"))
+     (define slow (build-path large "deep"))
+     (define db (build-path dir "catalog.sqlite3"))
+     (touch (build-path slow "first.txt"))
+     (touch (build-path data "雷达 report.txt"))
+     (define observed #f)
+     (define worker
+       (start-file-catalog!
+        db (list large data)
+        #:list-directory
+        (lambda (path)
+          (when (equal? (simple-form-path path) (simple-form-path slow))
+            (set! observed (map car (file-index-search db "report" 8))))
+          (directory-list path #:build? #t))))
+     (define status (file-catalog-wait worker 10))
+     (check-equal? observed '("雷达 report.txt"))
+     (check-equal? (file-catalog-status-state status) 'ready)
+     (check-equal? (file-catalog-status-indexed status) 2)
+     (check-equal? (file-catalog-status-roots-completed status) 2))))
+
 (test-case "catalog with no existing roots completes without touching user folders"
   (with-temp-tree
    (lambda (dir)

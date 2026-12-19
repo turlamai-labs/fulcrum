@@ -55,6 +55,20 @@ def contains(root, fragment):
 def focused(node):
     try: return node.getState().contains(pyatspi.STATE_FOCUSED)
     except Exception: return False
+def stable_focus(query):
+    # GTK can briefly expose the previous focus state while Weston remaps
+    # the surface. Require a full interval beyond the 150 ms dismissal timer.
+    since = None
+    def settled():
+        nonlocal since
+        if not focused(query):
+            since = None
+            return False
+        if since is None:
+            since = time.monotonic()
+        return time.monotonic() - since >= 0.35
+    wait_for("stable keyboard focus on the summoned query", settled, timeout=15)
+
 def snapshot(node, depth=0):
     result = {"name": node.name or "", "role": role(node)}
     value = text(node)
@@ -82,7 +96,7 @@ def main():
         if command == str(executable):
             command = "'" + command + "'"
         assert contains(window, command + " --toggle"), "wrong packaged recovery command"
-        wait_for("initial panel focused", lambda: focused(query))
+        stable_focus(query)
         subprocess.run([str(executable), "--toggle"], check=True, timeout=15)
         wait_for("toggle dismissed launcher", lambda: not find_application() or not focused(query))
         subprocess.run([str(executable), "--toggle"], check=True, timeout=15)
@@ -91,7 +105,7 @@ def main():
             (n for n in walk(application) if role(n) == "frame"), None))
         query = wait_for("resummoned query", lambda: next(
             (n for n in walk(window) if (n.name or "") == "FulcrumQuery"), None))
-    wait_for("summoned query focus", lambda: focused(query))
+    stable_focus(query)
     # AT-SPI exposes and verifies focus, but Wayland intentionally rejects its
     # synthetic-key API. Send XTest input to the focused nested Weston window;
     # Weston then delivers ordinary seat events to the native Wayland client.
@@ -102,9 +116,20 @@ def main():
         check=True,
         env=keyboard_env,
     )
-    wait_for("typed query 12*12", lambda: text(query) == "12*12")
+    try:
+        wait_for("typed query 12*12", lambda: text(query) == "12*12")
+    except AssertionError as exc:
+        raise AssertionError(f"{exc}, focused={focused(query)}, received={text(query)!r}") from exc
     wait_for("calculator result 144 from embedded backend", lambda: contains(window, "144"))
     (args.output / "accessibility.json").write_text(json.dumps(snapshot(application), ensure_ascii=False, indent=2), encoding="utf-8")
-    (args.output / "interaction-trace.json").write_text(json.dumps({"platform": "linux", "actions": ["summon:activation-handler", "type-via-weston-seat:12*12"], "assertions": ["packaged GTK4 panel started hidden and was summoned through the global-hotkey activation handoff", "summoned panel remained visible after the focus-loss debounce", "FulcrumQuery held keyboard focus", "XTest input crossed the nested Weston Wayland seat and RVT1 into the embedded backend", "native result list contains 144"]}, indent=2), encoding="utf-8")
+    # Exercise cross-platform file search with a localized path in the
+    # isolated home. Only enter ASCII, leaving Unicode matching to the result.
+    subprocess.run(["xdotool", "key", "--clearmodifiers", "ctrl+a"],
+                   check=True, env=keyboard_env)
+    subprocess.run(["xdotool", "type", "--clearmodifiers", "--delay", "35",
+                    "find fulcrumcatalogprobe"], check=True, env=keyboard_env)
+    wait_for("typed file query", lambda: text(query) == "find fulcrumcatalogprobe")
+    wait_for("localized file result", lambda: contains(window, "fulcrumcatalogprobe 雷达.txt"))
+    (args.output / "interaction-trace.json").write_text(json.dumps({"platform": "linux", "actions": ["summon:activation-handler", "type-via-weston-seat:12*12", "find:localized-file"], "assertions": ["packaged GTK4 panel started hidden and was summoned through the global-hotkey activation handoff", "summoned panel remained visible after the focus-loss debounce", "FulcrumQuery held keyboard focus", "XTest input crossed the nested Weston Wayland seat and RVT1 into the embedded backend", "native result list contains 144", "localized Downloads file found"]}, indent=2), encoding="utf-8")
 
 if __name__ == "__main__": main()

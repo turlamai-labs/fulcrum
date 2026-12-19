@@ -113,16 +113,17 @@
 
 (struct file-platform-worker (pending thread custodian) #:mutable)
 
-(define (engine-schedule-file-platform! engine text)
+(define (engine-schedule-file-platform! engine text visible)
+  (define request (cons text visible))
   (call-with-semaphore
    (engine-file-catalog-lock engine)
    (lambda ()
      (define worker (unbox (engine-file-platform engine)))
      (cond
-       [worker (set-box! (file-platform-worker-pending worker) text)]
+       [worker (set-box! (file-platform-worker-pending worker) request)]
        [else
         (define custodian (make-custodian))
-        (define worker (file-platform-worker (box text) #f custodian))
+        (define worker (file-platform-worker (box request) #f custodian))
         (set-box! (engine-file-platform engine) worker)
         (set-file-platform-worker-thread!
          worker
@@ -140,9 +141,11 @@
   (define pending (file-platform-worker-pending worker))
   (let loop! ()
     (sleep file-platform-debounce-seconds)
-    (define text (unbox pending))
+    (define request (unbox pending))
     (cond
-      [text
+      [request
+       (define text (car request))
+       (define visible (cdr request))
        (set-box! pending #f)
        (with-handlers ([exn:fail? void])
          (define search
@@ -155,7 +158,10 @@
          ;; Hits were upserted into the persistent index by the search; a
          ;; nudge makes the host re-run the open query, which now answers
          ;; from the catalog in milliseconds.
-         (when (pair? (file-search-result-hits search))
+         ;; Do not feed a catalog-only answer back into the same search
+         ;; indefinitely through search-revision on thin result pages.
+         (when (and (pair? (file-search-result-hits search))
+                    (not (equal? visible (file-search-result-hits search))))
            ((engine-file-catalog-nudge engine))))
        (loop!)]
       [else
@@ -1048,7 +1054,7 @@
                           (>= (string-length text) 2)
                           (memq (file-search-result-status search) '(ok deferred))
                           (< (length (file-search-result-hits search)) 8))
-                 (engine-schedule-file-platform! engine text))
+                 (engine-schedule-file-platform! engine text (file-search-result-hits search)))
                (case (file-search-result-status search)
                  [(ok)
                   (let ([hits (file-search-result-hits search)])
