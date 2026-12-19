@@ -458,6 +458,46 @@ std::filesystem::path executable_path() {
   return std::filesystem::read_symlink("/proc/self/exe");
 }
 
+// Rivet also uses GIO's shared session connection. Queue Register before
+// GTK or a capabilities probe can make the first portal request, and keep
+// the connection alive through shutdown. Older portals can ignore this.
+using PortalBus = std::unique_ptr<GDBusConnection, decltype(&g_object_unref)>;
+PortalBus register_host_identity() {
+  PortalBus bus(nullptr, g_object_unref);
+  if (!g_getenv("WAYLAND_DISPLAY") || g_getenv("FLATPAK_ID") ||
+      g_file_test("/.flatpak-info", G_FILE_TEST_EXISTS) || g_getenv("SNAP"))
+    return bus;
+  bus.reset(g_bus_get_sync(G_BUS_TYPE_SESSION, nullptr, nullptr));
+  if (!bus) return bus;
+  // Match the installed desktop entry, never an arbitrary launcher's ID.
+  char const* id = "fulcrum";
+  std::error_code ec;
+  for (auto dir = g_get_system_data_dirs(); *dir; ++dir) {
+    if (std::filesystem::is_regular_file(
+            std::filesystem::path(*dir) / "applications/site.jrtx.fulcrum.desktop",
+            ec)) {
+      id = "site.jrtx.fulcrum";
+      break;
+    }
+  }
+  g_dbus_connection_call(bus.get(), "org.freedesktop.portal.Desktop",
+      "/org/freedesktop/portal/desktop", "org.freedesktop.host.portal.Registry",
+      "Register", g_variant_new("(sa{sv})", id, nullptr), nullptr,
+      G_DBUS_CALL_FLAGS_NONE, 2000, nullptr, nullptr, nullptr);
+  return bus;
+}
+
+std::string summon_command() {
+  if (g_getenv("FLATPAK_ID") || g_file_test("/.flatpak-info", G_FILE_TEST_EXISTS))
+    return "flatpak run site.jrtx.fulcrum --toggle";
+  auto const* image = g_getenv("APPIMAGE");
+  auto const path = image && *image ? std::string(image) : executable_path().string();
+  auto* quoted = g_shell_quote(path.c_str());
+  std::string command = std::string(quoted) + " --toggle";
+  g_free(quoted);
+  return command;
+}
+
 fulcrum::X11Hotkey g_x11_hotkey;
 
 // Portal-side global shortcuts (rivet GlobalShortcuts adapter). Held for
@@ -1269,12 +1309,24 @@ struct Launcher {
     std::string language;
   };
 
+  void rebind_x11(std::string const& spec) {
+    // A backend settings refresh on Wayland cannot clear portal failures.
+    if (!GDK_IS_X11_DISPLAY(gtk_widget_get_display(GTK_WIDGET(window)))) return;
+    auto note = apply_x11_hotkey(spec);
+    if (!note.empty()) {
+      set_hotkey_diagnostic(std::move(note));
+    } else if (hotkey_diagnostic) {
+      bool const visible = *hotkey_diagnostic == gtk_label_get_text(status);
+      clear_hotkey_diagnostic();
+      if (visible) set_ready_status();
+    }
+  }
+
   void apply_host_settings(HostSettings const& values) {
     if (values.generation != host_settings_generation || shutting_down.load()) return;
     if (!values.language.empty()) set_i18n_language(values.language);
     if (!values.hotkey.empty() && values.hotkey_revision == hotkey_revision) {
-      std::string note = apply_x11_hotkey(values.hotkey);
-      if (!note.empty()) set_status(note);
+      rebind_x11(values.hotkey);
     }
     if (!values.theme.empty() && values.theme_revision == theme_revision) {
       apply_theme(values.theme);
@@ -1495,10 +1547,7 @@ struct Launcher {
           std::unique_ptr<std::string> spec(
               static_cast<std::string*>(user_data));
           ++Launcher::instance().hotkey_revision;
-          std::string note = apply_x11_hotkey(*spec);
-          if (!note.empty()) {
-            Launcher::instance().set_status(note);
-          }
+          Launcher::instance().rebind_x11(*spec);
           return G_SOURCE_REMOVE;
         }, new std::string(std::move(spec_copy)));
       }
@@ -5679,7 +5728,7 @@ void place_panel_on_pointer_monitor(GtkWindow* panel) {
 std::string install_x11_hotkey(GdkDisplay* display) {
   if (GDK_IS_X11_DISPLAY(display) == 0) {
     return "Wayland session: compositors do not allow global key grabs. "
-           "Bind `fulcrum --toggle` to a key in your compositor settings.";
+           "Bind `" + summon_command() + "` to a key in your compositor settings.";
   }
   std::string note = g_x11_hotkey.start(
       gdk_display_get_name(display), [](Time time) {
@@ -6371,7 +6420,7 @@ void on_activate(GtkApplication* app, gpointer) {
             case rivet::system::GlobalShortcutBindStatus::cancelled:
               Launcher::post_hotkey_diagnostic(
                   "Hotkey permission was dismissed. Reopen Fulcrum and allow "
-                  "the shortcut, or bind `fulcrum --toggle` in Settings.");
+                  "the shortcut, or bind `" + summon_command() + "` in Settings.");
               check_hotkey_shadowing("Alt+Space");
               // A login item stays resident even when portal consent is
               // unavailable; interactive starts still show the recovery UI.
@@ -6380,19 +6429,7 @@ void on_activate(GtkApplication* app, gpointer) {
               }
               break;
             case rivet::system::GlobalShortcutBindStatus::failed: {
-              // Name this exact executable in the workaround so the
-              // suggested command works on every install shape (deb ships
-              // /opt/fulcrum/RivetHost, not a `fulcrum` on PATH).
-              std::string toggle_cmd{"fulcrum --toggle"};
-              std::array<char, 4096> exe_buf{};
-              ssize_t exe_len =
-                  readlink("/proc/self/exe", exe_buf.data(), exe_buf.size() - 1);
-              if (exe_len > 0) {
-                exe_buf[exe_len] = '\0';
-                toggle_cmd =
-                    std::string(exe_buf.data(), static_cast<size_t>(exe_len)) +
-                    " --toggle";
-              }
+              auto const toggle_cmd = summon_command();
               Launcher::post_hotkey_diagnostic(
                   result.message.find("An app id is required") != std::string::npos
                   ? "GNOME denied the global shortcut because this process has "
@@ -6429,7 +6466,7 @@ void on_activate(GtkApplication* app, gpointer) {
   } else {
     std::string hotkey_note = install_x11_hotkey(gtk_widget_get_display(window));
     if (!hotkey_note.empty()) {
-      launcher.set_status(hotkey_note);
+      launcher.set_hotkey_diagnostic(hotkey_note);
     }
     launcher.start_backend();
   }
@@ -6512,6 +6549,7 @@ int run_application(bool toggle_requested = false, bool login_background = false
   load_i18n(executable_path().parent_path());
 
   XInitThreads();
+  auto portal_bus = register_host_identity();
   auto* app =
       gtk_application_new("site.jrtx.fulcrum", G_APPLICATION_DEFAULT_FLAGS);
   g_signal_connect(app, "activate", G_CALLBACK(on_activate), nullptr);

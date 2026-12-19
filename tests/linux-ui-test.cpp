@@ -234,6 +234,23 @@ int main() {
   gtk_window_destroy(g_settings_form->window);
   delete g_settings_form;
   g_settings_form = nullptr;
+  // Recovery commands must survive desktop shortcut parsing even for an
+  // AppImage outside PATH with whitespace, apostrophes and non-ASCII text.
+  {
+    auto old_image = g_strdup(g_getenv("APPIMAGE"));
+    char const* image = "/tmp/Fulcrum user's 目录.AppImage";
+    g_setenv("APPIMAGE", image, TRUE);
+    int count = 0;
+    char** args = nullptr;
+    check(g_shell_parse_argv(summon_command().c_str(), &count, &args, nullptr) &&
+              count == 2 && std::string(args[0]) == image &&
+              std::string(args[1]) == "--toggle",
+          "AppImage shortcut uses the persistent image as a single argument");
+    g_strfreev(args);
+    if (old_image) g_setenv("APPIMAGE", old_image, TRUE);
+    else g_unsetenv("APPIMAGE");
+    g_free(old_image);
+  }
   // Ubuntu Wayland's portal may reject CreateSession before embedded Racket
   // is ready. A later Ready/status refresh must never erase the only
   // explanation that the global shortcut cannot summon the launcher.

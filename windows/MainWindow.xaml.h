@@ -204,7 +204,9 @@ struct MainWindow : MainWindowT<MainWindow> {
   // push tore the list down mid-keystroke (the jumping launcher).
   winrt::Microsoft::UI::Dispatching::DispatcherQueueTimer revision_timer_{nullptr};
   winrt::Microsoft::UI::Dispatching::DispatcherQueueTimer query_timer_{nullptr};
-  std::uint64_t hotkey_atom_{0};
+  int hotkey_atom_{0};
+  unsigned int hotkey_mods_{0};
+  unsigned int hotkey_vk_{0};
   std::atomic<bool> clipboard_listener_installed_{false};
   std::wstring last_recorded_clipboard_;
   std::unique_ptr<rivet::system::TrayIcon> tray_icon_;

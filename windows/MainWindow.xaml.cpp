@@ -45,8 +45,9 @@ constexpr int kTrayMenuQuit = 3;
 constexpr int kTrayMenuSettings = 4;
 constexpr int kTrayMenuUpdates = 5;
 
-constexpr int kHotkeyIdPrimary = 0xF11C;  // Alt+Space
-constexpr int kHotkeyIdFallback = 0xF11D; // Ctrl+Alt+Space
+// Application-owned RegisterHotKey IDs must be in 0x0000..0xBFFF.
+constexpr int kHotkeyIdPrimary = 0x711C;
+constexpr int kHotkeyIdFallback = 0x711D;
 constexpr int kWindowWidth = 680;  // WinUI device-independent pixels (96 DPI)
 // Stable launcher geometry: results must not resize the visible window.
 // position_launcher fits the panel to the active monitor's work area.
@@ -1518,7 +1519,7 @@ void MainWindow::HandleTrayMessage(std::uint32_t message, std::int64_t lParam,
 
 bool MainWindow::HandleHotkeyMessage(std::uint32_t, std::uint64_t wParam,
                                      std::int64_t) {
-  if (wParam != kHotkeyIdPrimary && wParam != kHotkeyIdFallback) {
+  if (!hotkey_atom_ || wParam != static_cast<std::uint64_t>(hotkey_atom_)) {
     return false;
   }
   if (this->AppWindow() && this->AppWindow().IsVisible()) {
@@ -1756,24 +1757,27 @@ void MainWindow::ApplyHotkey(std::string const& spec) {
   if (hwnd == nullptr) {
     return;
   }
-  ::UnregisterHotKey(hwnd, kHotkeyIdPrimary);
-  ::UnregisterHotKey(hwnd, kHotkeyIdFallback);
-  hotkey_atom_ = 0;
+  // Alternate registration slots. Never release the working shortcut until
+  // Windows has granted its replacement. Reapplying a saved chord is a no-op.
+  auto bind = [&](UINT mods, UINT vk) {
+    if (hotkey_atom_ && mods == hotkey_mods_ && vk == hotkey_vk_) return true;
+    int const next = hotkey_atom_ == kHotkeyIdPrimary
+                         ? kHotkeyIdFallback : kHotkeyIdPrimary;
+    if (!::RegisterHotKey(hwnd, next, mods | MOD_NOREPEAT, vk)) return false;
+    if (hotkey_atom_) ::UnregisterHotKey(hwnd, hotkey_atom_);
+    hotkey_atom_ = next;
+    hotkey_mods_ = mods;
+    hotkey_vk_ = vk;
+    return true;
+  };
   HotkeyBinding binding;
-  if (parse_hotkey(spec, binding) &&
-      ::RegisterHotKey(hwnd, kHotkeyIdPrimary,
-                       binding.mods | MOD_NOREPEAT, binding.vk)) {
-    hotkey_atom_ = kHotkeyIdPrimary;
+  if (parse_hotkey(spec, binding) && bind(binding.mods, binding.vk)) {
+    if (last_status_ == t("hotkeyFallbackStatus") ||
+        last_status_ == t("hotkeyTakenStatus")) SetStatusOk(t("readyStatus"));
     return;
   }
-  // The spec did not parse or the combo is taken: the honest fallback
-  // keeps the launcher reachable.
-  if (::RegisterHotKey(hwnd, kHotkeyIdFallback,
-                       MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, VK_SPACE)) {
-    hotkey_atom_ = kHotkeyIdFallback;
-    if (spec != "ctrl+alt+space") {
-      SetStatusOk(t("hotkeyFallbackStatus"));
-    }
+  if (bind(MOD_CONTROL | MOD_ALT, VK_SPACE)) {
+    SetStatusOk(t("hotkeyFallbackStatus"));
   } else {
     SetStatusError(t("hotkeyTakenStatus"));
   }
@@ -2480,10 +2484,16 @@ void MainWindow::RunSelected() {
               if (!target.is_absolute() || !std::filesystem::exists(target, ec) || ec) {
                 window->SetStatusError(L"File or folder is unavailable.");
               } else {
-                auto const result = ::ShellExecuteW(
-                    nullptr, L"open", target.c_str(), nullptr, nullptr,
-                    SW_SHOWNORMAL);
-                if (reinterpret_cast<INT_PTR>(result) > 32) {
+                // Give the association handler the foreground owner and
+                // complete shell dispatch (including DDE) before hiding it.
+                SHELLEXECUTEINFOW open_info{};
+                open_info.cbSize = sizeof(open_info);
+                open_info.fMask = SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI;
+                open_info.hwnd = window->WindowHandle();
+                open_info.lpVerb = L"open";
+                open_info.lpFile = target.c_str();
+                open_info.nShow = SW_SHOWNORMAL;
+                if (::ShellExecuteExW(&open_info)) {
                   window->HideLauncher();
                 } else {
                   window->SetStatusError(L"Unable to open file or folder.");

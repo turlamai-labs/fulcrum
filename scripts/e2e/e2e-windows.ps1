@@ -172,8 +172,11 @@ try {
     New-Item -ItemType Directory -Force -Path $fixtureDir | Out-Null
     $fixtureName = "fulcrum-typed-find-$PID.txt"
     $fixturePath = Join-Path $fixtureDir $fixtureName
+    $warmName = "fulcrum-warm-$PID 文档 #1.txt"
+    $warmPath = Join-Path $fixtureDir $warmName
     $initialPanelHeight = $window.Current.BoundingRectangle.Height
     try {
+        Set-Content -LiteralPath $warmPath -Value 'warm activation fixture' -Encoding utf8
         Set-Content -LiteralPath $fixturePath -Value 'packaged search fixture' -Encoding utf8
         $query.SetFocus()
         [System.Windows.Forms.SendKeys]::SendWait('^a')
@@ -222,22 +225,26 @@ try {
         [void](Wait-Until 'launcher resummoned after file open' {
             [FulcrumNative]::IsWindowVisible($launcherHandle)
         })
-        # Search again while the associated application already has the file
-        # open. This is the existing-window regression, not just a cold launch.
+        # A different document prevents hiding the launcher and exposing
+        # the previous editor window from satisfying the foreground assertion.
+        [void](Wait-Until 'launcher foreground before second file activation' {
+            [FulcrumNative]::GetForegroundWindow() -eq $launcherHandle
+        })
         $query.SetFocus()
         [System.Windows.Forms.SendKeys]::SendWait('^a')
-        [System.Windows.Forms.SendKeys]::SendWait("find fulcrum-typed-find-$PID")
+        [System.Windows.Forms.SendKeys]::SendWait("find fulcrum-warm-$PID")
         $secondFileRow = Wait-Until 'file row after resummoning' {
-            Find-ByNameFragment (Find-ById $window 'ResultsList') $fixtureName
+            Find-ByNameFragment (Find-ById $window 'ResultsList') $warmName
         }
-        Select-FileResult (Find-ById $window 'ResultsList') $fixtureName
+        Select-FileResult (Find-ById $window 'ResultsList') $warmName
         $query.SetFocus()
         [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
         [void](Wait-Until 'existing file application activated again' {
             $foreground = [FulcrumNative]::GetForegroundWindow()
             $caption = [System.Text.StringBuilder]::new(1024)
             [void][FulcrumNative]::GetWindowText($foreground, $caption, $caption.Capacity)
-            $caption.ToString().Contains([System.IO.Path]::GetFileNameWithoutExtension($fixtureName))
+            (-not [FulcrumNative]::IsWindowVisible($launcherHandle)) -and
+                $caption.ToString().Contains([System.IO.Path]::GetFileNameWithoutExtension($warmName))
         } -TimeoutSeconds 30)
         $secondary = Start-Process -FilePath $executable.FullName -PassThru -WorkingDirectory $repo
         if (-not $secondary.WaitForExit(15000)) {
@@ -253,6 +260,7 @@ try {
         Save-AccessibilitySnapshot $window (Join-Path $output 'file-search-failure-accessibility.json')
         throw
     } finally {
+        Remove-Item -LiteralPath $warmPath -Force -ErrorAction SilentlyContinue
         Remove-Item -LiteralPath $fixturePath -Force -ErrorAction SilentlyContinue
     }
 
