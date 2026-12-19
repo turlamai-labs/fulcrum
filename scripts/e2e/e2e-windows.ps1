@@ -18,6 +18,10 @@ public static class FulcrumNative {
     public static extern bool IsWindowVisible(IntPtr hwnd);
     [DllImport("user32.dll")]
     public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")]
+    public static extern bool RegisterHotKey(IntPtr hwnd, int id, uint mods, uint vk);
+    [DllImport("user32.dll")]
+    public static extern bool UnregisterHotKey(IntPtr hwnd, int id);
     [DllImport("user32.dll", SetLastError = true)]
     public static extern IntPtr SendMessage(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam);
     public delegate bool EnumWindowsProc(IntPtr hwnd, IntPtr lParam);
@@ -118,6 +122,8 @@ try {
     $env:FULCRUM_DATA_DIR = $data
     $env:FULCRUM_INSTANCE_ID = "site.jrtx.fulcrum.acceptance.$PID"
     $env:FULCRUM_ACCEPTANCE = '1'
+    # Isolated persisted binding. Its only target will be our disposable form.
+    Set-Content -LiteralPath (Join-Path $data 'command-bindings.json') -Encoding ascii -Value '[{"id":"win.left","hotkey":"ctrl+alt+f8"}]'
     Set-Clipboard -Value ''
     $process = Start-Process -FilePath $executable.FullName -PassThru `
         -WorkingDirectory $repo `
@@ -172,8 +178,11 @@ try {
     New-Item -ItemType Directory -Force -Path $fixtureDir | Out-Null
     $fixtureName = "fulcrum-typed-find-$PID.txt"
     $fixturePath = Join-Path $fixtureDir $fixtureName
+    $warmName = "fulcrum-warm-$PID 文档 #1.txt"
+    $warmPath = Join-Path $fixtureDir $warmName
     $initialPanelHeight = $window.Current.BoundingRectangle.Height
     try {
+        Set-Content -LiteralPath $warmPath -Value 'warm activation fixture' -Encoding utf8
         Set-Content -LiteralPath $fixturePath -Value 'packaged search fixture' -Encoding utf8
         $query.SetFocus()
         [System.Windows.Forms.SendKeys]::SendWait('^a')
@@ -222,22 +231,26 @@ try {
         [void](Wait-Until 'launcher resummoned after file open' {
             [FulcrumNative]::IsWindowVisible($launcherHandle)
         })
-        # Search again while the associated application already has the file
-        # open. This is the existing-window regression, not just a cold launch.
+        # A different document prevents hiding the launcher and exposing
+        # the previous editor window from satisfying the foreground assertion.
+        [void](Wait-Until 'launcher foreground before second file activation' {
+            [FulcrumNative]::GetForegroundWindow() -eq $launcherHandle
+        })
         $query.SetFocus()
         [System.Windows.Forms.SendKeys]::SendWait('^a')
-        [System.Windows.Forms.SendKeys]::SendWait("find fulcrum-typed-find-$PID")
+        [System.Windows.Forms.SendKeys]::SendWait("find fulcrum-warm-$PID")
         $secondFileRow = Wait-Until 'file row after resummoning' {
-            Find-ByNameFragment (Find-ById $window 'ResultsList') $fixtureName
+            Find-ByNameFragment (Find-ById $window 'ResultsList') $warmName
         }
-        Select-FileResult (Find-ById $window 'ResultsList') $fixtureName
+        Select-FileResult (Find-ById $window 'ResultsList') $warmName
         $query.SetFocus()
         [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
         [void](Wait-Until 'existing file application activated again' {
             $foreground = [FulcrumNative]::GetForegroundWindow()
             $caption = [System.Text.StringBuilder]::new(1024)
             [void][FulcrumNative]::GetWindowText($foreground, $caption, $caption.Capacity)
-            $caption.ToString().Contains([System.IO.Path]::GetFileNameWithoutExtension($fixtureName))
+            (-not [FulcrumNative]::IsWindowVisible($launcherHandle)) -and
+                $caption.ToString().Contains([System.IO.Path]::GetFileNameWithoutExtension($warmName))
         } -TimeoutSeconds 30)
         $secondary = Start-Process -FilePath $executable.FullName -PassThru -WorkingDirectory $repo
         if (-not $secondary.WaitForExit(15000)) {
@@ -253,6 +266,7 @@ try {
         Save-AccessibilitySnapshot $window (Join-Path $output 'file-search-failure-accessibility.json')
         throw
     } finally {
+        Remove-Item -LiteralPath $warmPath -Force -ErrorAction SilentlyContinue
         Remove-Item -LiteralPath $fixturePath -Force -ErrorAction SilentlyContinue
     }
 
@@ -306,6 +320,30 @@ try {
         if (-not [FulcrumNative]::IsWindowVisible($mainHwnd)) { return $true }
         return $false
     })
+    $probeForm = [System.Windows.Forms.Form]::new()
+    try {
+        $probeForm.StartPosition = 'Manual'
+        $probeForm.Left = 110
+        $probeForm.Top = 130
+        $probeForm.Width = 310
+        $probeForm.Height = 210
+        $probeForm.Show()
+        $probeForm.Activate()
+        [void](Wait-Until 'test window active before global command' {
+            [System.Windows.Forms.Application]::DoEvents()
+            [FulcrumNative]::GetForegroundWindow() -eq $probeForm.Handle
+        })
+        $area = [System.Windows.Forms.Screen]::FromControl($probeForm).WorkingArea
+        [System.Windows.Forms.SendKeys]::SendWait('^%{F8}')
+        [void](Wait-Until 'saved global command tiles foreground test window' {
+            [System.Windows.Forms.Application]::DoEvents()
+            [Math]::Abs($probeForm.Width - $area.Width / 2) -le 3 -and
+                [Math]::Abs($probeForm.Left - $area.Left) -le 3 -and
+                -not [FulcrumNative]::IsWindowVisible($mainHwnd)
+        } -TimeoutSeconds 15)
+    } finally {
+        $probeForm.Dispose()
+    }
     for ($attempt = 1; $attempt -le 2; $attempt++) {
         if (-not [FulcrumNative]::PostMessage(
             $mainHwnd, [uint32]0x8007, [IntPtr]::Zero, [IntPtr]::Zero)) {
@@ -427,6 +465,18 @@ try {
         $title = Find-ById $settingsWindow 'settings-commands-title'
         if ($title -and -not $title.Current.IsOffscreen) { return $title }
         return $null
+    })
+    $clearBinding = Wait-Until 'clear left-window binding' {
+        Find-ById $settingsWindow 'command-clear-win.left'
+    }
+    $clearPattern = $clearBinding.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
+    $clearPattern.Invoke()
+    [void](Wait-Until 'bindings-changed releases Ctrl+Alt+F8 without restart' {
+        if ([FulcrumNative]::RegisterHotKey([IntPtr]::Zero, 1234, 3, 0x77)) {
+            [void][FulcrumNative]::UnregisterHotKey([IntPtr]::Zero, 1234)
+            return $true
+        }
+        return $false
     })
     # Native Workflow editor acceptance: create a persistent definition,
     # select it, add a real backend-validated step and dry-run with no effects.
@@ -643,6 +693,30 @@ try {
         if (-not [FulcrumNative]::IsWindowVisible($restartHwnd)) { return $true }
         return $false
     })
+    # Non-shell starts previously vanished after about one minute (#196).
+    # Keep the packaged process hidden through that window, then require a
+    # global summon, fresh RPC result and actual clipboard event (#213).
+    if ($process.WaitForExit(65000)) {
+        throw "direct relaunch silently exited with code $($process.ExitCode)"
+    }
+    $summon = if ($restartedStatus.Current.Name -match 'Ctrl\+Alt\+Space') { '^% ' } else { '% ' }
+    [System.Windows.Forms.SendKeys]::SendWait($summon)
+    [void](Wait-Until 'direct relaunch still responds to hotkey' {
+        [FulcrumNative]::GetForegroundWindow() -eq $restartHwnd
+    } -TimeoutSeconds 15)
+    $restartQuery = Find-ById $restarted 'QueryBox'
+    $restartQuery.SetFocus()
+    [System.Windows.Forms.SendKeys]::SendWait('^a')
+    [System.Windows.Forms.SendKeys]::SendWait('13*13')
+    [void](Wait-Until 'live backend after direct relaunch' {
+        Find-ByNameFragment (Find-ById $restarted 'ResultsList') '169'
+    })
+    Set-Clipboard -Value ''
+    [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
+    [void](Wait-Until 'RVT1 clipboard event after direct relaunch' {
+        $text = Get-Clipboard -Raw -ErrorAction SilentlyContinue
+        $text -and $text.TrimEnd() -eq '169' -and -not [FulcrumNative]::IsWindowVisible($restartHwnd)
+    })
     # WM_QUERYENDSESSION=0x11, WM_ENDSESSION=0x16,
     # ENDSESSION_CLOSEAPP=1. No other test process is targeted.
     $approved = [FulcrumNative]::SendMessage(
@@ -664,7 +738,7 @@ try {
     [ordered]@{
         platform = 'windows'
         artifact = $executable.FullName
-        actions = @('set:QueryBox=12*12','typed-find:Downloads-file','open-file:foreground-and-repeat','frame:steady-height','press:Enter','about:while-launcher-hidden','about:close-and-reopen','settings:six-native-tabs-and-workflow-editor','settings:commands-editor','settings:local-login-registry-roundtrip','launch:background-secondary','launch:secondary','quit:acceptance-tray-path','launch:again','msi-rm:query-and-end-session')
+        actions = @('set:QueryBox=12*12','typed-find:Downloads-file','open-file:foreground-and-repeat','frame:steady-height','press:Enter','about:while-launcher-hidden','about:close-and-reopen','settings:six-native-tabs-and-workflow-editor','settings:commands-editor','command:tile-and-clear','settings:local-login-registry-roundtrip','launch:background-secondary','launch:secondary','quit:acceptance-tray-path','launch:again','resident:65s-hotkey-and-clipboard','msi-rm:query-and-end-session')
         assertions = @('no blank startup XAML frame','packaged WinUI window activated','QueryBox exposed through UI Automation','query crossed RVT1 into the embedded backend','native result list contains 144','typed find returns a real Downloads file row from the packaged Windows host','native file open and repeated activation bring the associated application to the foreground','window frame does not change height between calculator and file search','run-action emitted 144 to the native clipboard','tray About is a visible independent versioned window even while the launcher remains hidden','About can close and reopen without exiting the resident app','six native Settings destinations and visible Commands editor','dedicated update window opens independently, Close hides without quitting, and it reopens','native Start at login toggles HKCU Run and restores its prior value','login startup does not summon resident launcher','secondary exited without a phantom process','secondary summons primary','QuitApplication terminated primary normally','relaunch obtained same lease and painted the ready window','Restart Manager shutdown closes the hidden resident process normally')
     } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $output 'interaction-trace.json') -Encoding utf8
 } finally {

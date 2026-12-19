@@ -234,6 +234,48 @@ int main() {
   gtk_window_destroy(g_settings_form->window);
   delete g_settings_form;
   g_settings_form = nullptr;
+  {
+    auto row = command_row("sys.run:Example: name");
+    check(row.id == "sys.run" && row.arg == "Example: name",
+          "command binding splits only on its first colon");
+    HotkeySpec chord;
+    check(parse_hotkey("ctrl+alt+f8", chord) && portal_trigger(chord) == "CTRL+ALT+F8",
+          "portal command uses canonical modifiers and keysym");
+    apply_commands({{"win.left", "left", "ctrl+alt+f8"},
+                    {"win.right", "", "ctrl+alt+f9"},
+                    {"win.center", "center", ""}});
+    check(command_grabs.size() == 2 && command_notice.empty(),
+          "X11 acquires distinct command shortcuts and skips alias-only rows");
+    fulcrum::X11Hotkey probe;
+    check(probe.start(gdk_display_get_name(gdk_display_get_default()), [](Time) {}).empty()
+          && !probe.bind(chord.keysym, chord.mods).empty(),
+          "another client cannot claim a live command chord");
+    apply_commands({{"win.left", "", "alt+space"}});
+    check(command_grabs.empty() && !command_notice.empty(),
+          "command conflict cannot displace the summon shortcut");
+    check(probe.bind(chord.keysym, chord.mods).empty(),
+          "replacing a command releases its previous X11 grab");
+    apply_commands({});
+    check(command_grabs.empty() && command_notice.empty(),
+          "clearing bindings removes command grabs and stale diagnostics");
+  }
+  // Recovery commands must survive desktop shortcut parsing even for an
+  // AppImage outside PATH with whitespace, apostrophes and non-ASCII text.
+  {
+    auto old_image = g_strdup(g_getenv("APPIMAGE"));
+    char const* image = "/tmp/Fulcrum user's 目录.AppImage";
+    g_setenv("APPIMAGE", image, TRUE);
+    int count = 0;
+    char** args = nullptr;
+    check(g_shell_parse_argv(summon_command().c_str(), &count, &args, nullptr) &&
+              count == 2 && std::string(args[0]) == image &&
+              std::string(args[1]) == "--toggle",
+          "AppImage shortcut uses the persistent image as a single argument");
+    g_strfreev(args);
+    if (old_image) g_setenv("APPIMAGE", old_image, TRUE);
+    else g_unsetenv("APPIMAGE");
+    g_free(old_image);
+  }
   // Ubuntu Wayland's portal may reject CreateSession before embedded Racket
   // is ready. A later Ready/status refresh must never erase the only
   // explanation that the global shortcut cannot summon the launcher.

@@ -7,6 +7,7 @@
 #include "UpdateWindow.h"
 #include "winui_window.hpp"
 
+#include <map>
 #include <memory>
 #include <string>
 #include <vector>
@@ -131,6 +132,13 @@ struct MainWindow : MainWindowT<MainWindow> {
   winrt::fire_and_forget InitializeBackendAsync();
   winrt::fire_and_forget SearchAsync(std::wstring const& query);
   void RunSelected();
+  void RunCommand(rivet_app::ResultRow row, std::string query);
+  void RefreshCommandHotkeys();
+  void ClearCommandHotkeys();
+  void RestoreTray(HWND hwnd);
+  std::map<int, rivet_app::ResultRow> command_hotkeys_;
+  int next_command_slot_{0x1000};
+  std::uint64_t command_revision_{0};
   void ShowLauncher(bool reset_query = true);
   void HideLauncher();
   void ApplyLanguage();
@@ -204,7 +212,9 @@ struct MainWindow : MainWindowT<MainWindow> {
   // push tore the list down mid-keystroke (the jumping launcher).
   winrt::Microsoft::UI::Dispatching::DispatcherQueueTimer revision_timer_{nullptr};
   winrt::Microsoft::UI::Dispatching::DispatcherQueueTimer query_timer_{nullptr};
-  std::uint64_t hotkey_atom_{0};
+  int hotkey_atom_{0};
+  unsigned int hotkey_mods_{0};
+  unsigned int hotkey_vk_{0};
   std::atomic<bool> clipboard_listener_installed_{false};
   std::wstring last_recorded_clipboard_;
   std::unique_ptr<rivet::system::TrayIcon> tray_icon_;

@@ -67,17 +67,20 @@
 (define manager (make-settings-manager (settings-path)))
 (define make-bindings (get "app/core/bindings.rkt" 'make-bindings-store))
 (define bindings-path (get "app/core/paths.rkt" 'bindings-path))
+;; Match boot!: settings import/export and the engine must observe the same
+;; in-memory snapshot, not two stores independently loaded from one path.
+(define binding-store (make-bindings (bindings-path)))
 (define eng (make-engine
              #:clipboard-store (make-clipboard (clipboard-path))
              #:snippet-store (make-snippets (snippets-path))
              #:workflow-store (make-workflows (workflows-path*))
-             #:bindings-store (make-bindings (bindings-path))
+             #:bindings-store binding-store
              #:plugin-manager (make-plugin-manager*
                                (build-path root "plugins"))))
 (void (rebuild eng))
 (current-settings manager)
 (current-engine eng)
-(current-bindings (make-bindings (bindings-path)))
+(current-bindings binding-store)
 ;; The named lists (#241) are boot!-built in production; the wire fixture
 ;; sets them the same way on every platform, so the settings-v2 checks
 ;; below run on Windows and macOS too (they were Unix-only once).
@@ -609,9 +612,25 @@
   (define-values (set4 s4a s4b) (call-rpc 56 (list "binding-set" "win.right" "rh" "ctrl+alt+l")))
   (check! "duplicate hotkey refused" set4 #f)
 
+  (define-values (reordered _re _rev)
+    (call-rpc 601 (list "binding-set" "win.right" "rh" "alt+ctrl+l")))
+  (check! "reordered modifiers still conflict" reordered #f)
+  (define-values (reverse-conflict _rc _rcv)
+    (call-rpc 602 (list "settings-set" "hotkey" "alt+ctrl+l")))
+  (check! "summon cannot displace command" reverse-conflict #f)
+
   ;; Unknown commands are not bindable.
   (define-values (set5 s5a s5b) (call-rpc 57 (list "binding-set" "app.launch:Firefox" "ff" "ctrl+alt+f")))
   (check! "unknown command refused" set5 #f)
+
+  (define-values (snapshot _serr _sevents)
+    (call-rpc 603 (list "settings-export" "commands")))
+  (check! "export sees command written by binding-set" (string-contains? snapshot "win.left") #t)
+  (define-values (imported _ierr ievents)
+    (call-rpc 604 (list "settings-import" snapshot "on")))
+  (check! "import notifies native hotkey consumers once"
+          (count (lambda (evt) (and (pair? evt) (equal? (car evt) "bindings-changed"))) ievents)
+          1)
 
   ;; Clearing works and a second bindings-list no longer has the entry.
   (define-values (clr clr-events clr-extra) (call-rpc 58 (list "binding-clear" "win.left")))
