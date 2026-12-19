@@ -67,17 +67,20 @@
 (define manager (make-settings-manager (settings-path)))
 (define make-bindings (get "app/core/bindings.rkt" 'make-bindings-store))
 (define bindings-path (get "app/core/paths.rkt" 'bindings-path))
+;; Match boot!: settings import/export and the engine must observe the same
+;; in-memory snapshot, not two stores independently loaded from one path.
+(define binding-store (make-bindings (bindings-path)))
 (define eng (make-engine
              #:clipboard-store (make-clipboard (clipboard-path))
              #:snippet-store (make-snippets (snippets-path))
              #:workflow-store (make-workflows (workflows-path*))
-             #:bindings-store (make-bindings (bindings-path))
+             #:bindings-store binding-store
              #:plugin-manager (make-plugin-manager*
                                (build-path root "plugins"))))
 (void (rebuild eng))
 (current-settings manager)
 (current-engine eng)
-(current-bindings (make-bindings (bindings-path)))
+(current-bindings binding-store)
 ;; The named lists (#241) are boot!-built in production; the wire fixture
 ;; sets them the same way on every platform, so the settings-v2 checks
 ;; below run on Windows and macOS too (they were Unix-only once).
@@ -622,6 +625,7 @@
 
   (define-values (snapshot _serr _sevents)
     (call-rpc 603 (list "settings-export" "commands")))
+  (check! "export sees command written by binding-set" (string-contains? snapshot "win.left") #t)
   (define-values (imported _ierr ievents)
     (call-rpc 604 (list "settings-import" snapshot "on")))
   (check! "import notifies native hotkey consumers once"
