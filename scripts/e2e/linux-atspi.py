@@ -130,6 +130,21 @@ def main():
                     "find fulcrumcatalogprobe"], check=True, env=keyboard_env)
     wait_for("typed file query", lambda: text(query) == "find fulcrumcatalogprobe")
     wait_for("localized file result", lambda: contains(window, "fulcrumcatalogprobe 雷达.txt"))
-    (args.output / "interaction-trace.json").write_text(json.dumps({"platform": "linux", "actions": ["summon:activation-handler", "type-via-weston-seat:12*12", "find:localized-file"], "assertions": ["packaged GTK4 panel started hidden and was summoned through the global-hotkey activation handoff", "summoned panel remained visible after the focus-loss debounce", "FulcrumQuery held keyboard focus", "XTest input crossed the nested Weston Wayland seat and RVT1 into the embedded backend", "native result list contains 144", "localized Downloads file found"]}, indent=2), encoding="utf-8")
+    # Do not type again. Only a live catalog notification can refresh this
+    # warm query. Keep a sentinel in every assertion to rule out a blank UI.
+    root = Path.home() / "Downloads" / "项目"
+    sentinel = "fulcrumcatalogprobe 雷达.txt"
+    created = root / "fulcrumcatalogprobe 新建.txt"
+    renamed = root / "fulcrumcatalogprobe 改名.txt"
+    created.write_text("live", encoding="utf-8")
+    wait_for("live create", lambda: contains(window, created.name), timeout=12)
+    created.rename(renamed)
+    wait_for("live rename", lambda: contains(window, renamed.name) and
+             not contains(window, created.name), timeout=12)
+    renamed.unlink()
+    wait_for("live delete", lambda: contains(window, sentinel) and
+             not contains(window, renamed.name), timeout=12)
+    assert text(query) == "find fulcrumcatalogprobe"
+    (args.output / "interaction-trace.json").write_text(json.dumps({"platform": "linux", "actions": ["summon:activation-handler", "type-via-weston-seat:12*12", "find:localized-file", "live:create-rename-delete"], "assertions": ["packaged GTK4 panel started hidden and was summoned through the global-hotkey activation handoff", "summoned panel remained visible after the focus-loss debounce", "FulcrumQuery held keyboard focus", "XTest input crossed the nested Weston Wayland seat and RVT1 into the embedded backend", "native result list contains 144", "localized Downloads file found"]}, indent=2), encoding="utf-8")
 
 if __name__ == "__main__": main()
