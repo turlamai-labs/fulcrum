@@ -1614,6 +1614,20 @@ void MainWindow::ShowLauncher(bool reset_query) {
   // Re-evaluate pointer monitor and DPI for every summon; users may have
   // moved between displays or changed scaling since app startup.
   position_launcher(WindowHandle());
+  // UI Automation may expose the hidden XAML tree before activation, or
+  // publish the footer later than the query box. Latch the native state
+  // before the first show so a later successful search cannot mask a flash.
+  if (is_acceptance_run()) {
+    constexpr auto marker = L"Fulcrum.Acceptance.FirstShow";
+    auto hwnd = WindowHandle();
+    if (hwnd && !::GetPropW(hwnd, marker)) {
+      std::wstring const status{StatusText().Text().c_str()};
+      bool const ready = api_ && startup_presented_ && !status.empty() &&
+                         status != t("startingStatus");
+      ::SetPropW(hwnd, marker, reinterpret_cast<HANDLE>(
+          static_cast<INT_PTR>(ready ? 1 : 2)));
+    }
+  }
   this->Activate();
   // The hotkey path runs in a WM_HOTKEY handler, which grants the
   // foreground right; claiming it explicitly also covers the tray-open
