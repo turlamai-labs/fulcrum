@@ -19,6 +19,10 @@ public static class FulcrumNative {
     [DllImport("user32.dll")]
     public static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")]
+    public static extern bool ShowWindowAsync(IntPtr hwnd, int command);
+    [DllImport("user32.dll")]
+    public static extern bool IsIconic(IntPtr hwnd);
+    [DllImport("user32.dll")]
     public static extern bool RegisterHotKey(IntPtr hwnd, int id, uint mods, uint vk);
     [DllImport("user32.dll")]
     public static extern bool UnregisterHotKey(IntPtr hwnd, int id);
@@ -119,6 +123,43 @@ $savedData = $env:FULCRUM_DATA_DIR
 $savedInstanceId = $env:FULCRUM_INSTANCE_ID
 $savedAcceptance = $env:FULCRUM_ACCEPTANCE
 try {
+    $codeVerified = $false
+    if ($env:GITHUB_ACTIONS -eq 'true' -and $env:RUNNER_ENVIRONMENT -eq 'github-hosted') {
+        # A separate profile and a random new extension leave .txt/.md and
+        # the default Code profile untouched. Only this fixture owns the HWND.
+        $codeRoot = $env:FULCRUM_CODE_FIXTURE
+        $codeExe = Join-Path $codeRoot 'Code.exe'
+        $profileDir = Join-Path $codeRoot 'profile'
+        $prefs = Join-Path $profileDir 'User'
+        New-Item -ItemType Directory -Path $prefs -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $prefs 'settings.json') -Encoding ascii -Value '{"telemetry.telemetryLevel":"off","update.mode":"none","workbench.startupEditor":"none","window.title":"${activeEditorShort} - Fulcrum test"}'
+        $nonce = [guid]::NewGuid().ToString('N')
+        $extension = ".fulcrum$nonce"
+        $progId = "Fulcrum.Code.$nonce"
+        $assoc = "HKCU:\Software\Classes\$extension"
+        $handler = "HKCU:\Software\Classes\$progId"
+        if ((Test-Path $assoc) -or (Test-Path $handler)) { throw 'Fixture class exists' }
+        $ownClasses = $true
+        $codeArgs = "--user-data-dir `"$profileDir`" --disable-extensions --skip-welcome --skip-release-notes --reuse-window"
+        New-Item -Path "$handler\shell\open\command" -Force | Out-Null
+        Set-Item -Path "$handler\shell\open\command" -Value ("`"$codeExe`" $codeArgs `"%1`"")
+        New-Item -Path $assoc -Value $progId | Out-Null
+        $seed = Join-Path $codeRoot 'initial.txt'
+        Set-Content -LiteralPath $seed -Value 'window identity fixture'
+        $codeName = "fulcrum-code-$PID 中文$extension"
+        $downloads = Join-Path $env:USERPROFILE 'Downloads'
+        New-Item -ItemType Directory -Path $downloads -Force | Out-Null
+        $codeDoc = Join-Path $downloads $codeName
+        Set-Content -LiteralPath $codeDoc -Value 'target document'
+        $editor = Start-Process -FilePath $codeExe -ArgumentList "$codeArgs `"$seed`"" -PassThru
+        $editorWindow = Wait-Until 'isolated VS Code window with initial document' {
+            $editor.Refresh()
+            if ($editor.HasExited) { throw 'VS Code fixture exited early' }
+            if ($editor.MainWindowTitle.Contains('initial.txt')) { return $editor.MainWindowHandle }
+        }
+        [void][FulcrumNative]::ShowWindowAsync($editorWindow, 6)
+        [void](Wait-Until 'VS Code is minimized' { [FulcrumNative]::IsIconic($editorWindow) })
+    }
     $env:FULCRUM_DATA_DIR = $data
     $env:FULCRUM_INSTANCE_ID = "site.jrtx.fulcrum.acceptance.$PID"
     $env:FULCRUM_ACCEPTANCE = '1'
@@ -286,6 +327,37 @@ try {
         Remove-Item -LiteralPath $fixturePath -Force -ErrorAction SilentlyContinue
     }
 
+    if ($editor) {
+        $query.SetFocus()
+        [System.Windows.Forms.SendKeys]::SendWait('^a')
+        [System.Windows.Forms.SendKeys]::SendWait("find fulcrum-code-$PID")
+        [void](Wait-Until 'VS Code document in real file results' {
+            Find-ByNameFragment (Find-ById $window 'ResultsList') $codeName
+        })
+        Select-FileResult (Find-ById $window 'ResultsList') $codeName
+        $query.SetFocus()
+        if (-not [FulcrumNative]::IsIconic($editorWindow) -or
+            [FulcrumNative]::GetForegroundWindow() -ne $launcherHandle) {
+            throw 'Expected minimized Code and foreground Fulcrum before activation'
+        }
+        [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
+        [void](Wait-Until 'original VS Code HWND restored, active and showing target' {
+            $caption = [System.Text.StringBuilder]::new(1024)
+            [void][FulcrumNative]::GetWindowText($editorWindow, $caption, $caption.Capacity)
+            [FulcrumNative]::GetForegroundWindow() -eq $editorWindow -and
+                -not [FulcrumNative]::IsIconic($editorWindow) -and
+                -not [FulcrumNative]::IsWindowVisible($launcherHandle) -and
+                $caption.ToString().Contains($codeName)
+        } -TimeoutSeconds 30)
+        $codeVerified = $true
+        Write-Output 'e2e: original minimized VS Code HWND restored with requested Unicode document'
+        $secondary = Start-Process -FilePath $executable.FullName -PassThru -WorkingDirectory $repo
+        if (-not $secondary.WaitForExit(15000)) { throw 'secondary launch after Code did not exit' }
+        [void](Wait-Until 'launcher active after Code' {
+            [FulcrumNative]::GetForegroundWindow() -eq $launcherHandle
+        })
+        $query = Find-ById $window 'QueryBox'
+    }
     # Return to calculator before its existing clipboard/activation assertion.
     $query.SetFocus()
     [System.Windows.Forms.SendKeys]::SendWait('^a')
@@ -754,12 +826,21 @@ try {
     [ordered]@{
         platform = 'windows'
         artifact = $executable.FullName
+        vsCodeExistingWindow = $codeVerified
         warmFileRoot = $warmRoot
         homeFileRoot = [System.IO.Path]::GetPathRoot($fixtureDir)
         actions = @('set:QueryBox=12*12','typed-find:Downloads-file','open-file:foreground-and-repeat','frame:steady-height','press:Enter','about:while-launcher-hidden','about:close-and-reopen','settings:six-native-tabs-and-workflow-editor','settings:commands-editor','command:tile-and-clear','settings:local-login-registry-roundtrip','launch:background-secondary','launch:secondary','quit:acceptance-tray-path','launch:again','resident:65s-hotkey-and-clipboard','msi-rm:query-and-end-session')
         assertions = @('no blank startup XAML frame','packaged WinUI window activated','QueryBox exposed through UI Automation','query crossed RVT1 into the embedded backend','native result list contains 144','typed find returns a real Downloads file row from the packaged Windows host','native file open and repeated activation bring the associated application to the foreground','window frame does not change height between calculator and file search','run-action emitted 144 to the native clipboard','tray About is a visible independent versioned window even while the launcher remains hidden','About can close and reopen without exiting the resident app','six native Settings destinations and visible Commands editor','dedicated update window opens independently, Close hides without quitting, and it reopens','native Start at login toggles HKCU Run and restores its prior value','login startup does not summon resident launcher','secondary exited without a phantom process','secondary summons primary','QuitApplication terminated primary normally','relaunch obtained same lease and painted the ready window','Restart Manager shutdown closes the hidden resident process normally')
     } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $output 'interaction-trace.json') -Encoding utf8
 } finally {
+    if ($editor -and -not $editor.HasExited) {
+        [void]$editor.CloseMainWindow()
+        [void]$editor.WaitForExit(10000)
+    }
+    if ($ownClasses) {
+        Remove-Item -LiteralPath $assoc,$handler -Recurse -Force -ErrorAction SilentlyContinue
+        if ($codeDoc) { Remove-Item -LiteralPath $codeDoc -ErrorAction SilentlyContinue }
+    }
     $env:FULCRUM_DATA_DIR = $savedData
     $env:FULCRUM_INSTANCE_ID = $savedInstanceId
     $env:FULCRUM_ACCEPTANCE = $savedAcceptance

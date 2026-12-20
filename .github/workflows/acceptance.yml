@@ -60,6 +60,20 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: racket scripts/ci-install-windows-deps.rkt
+      - name: Prepare isolated VS Code for single-instance file activation
+        shell: pwsh
+        run: |
+          $url = 'https://vscode.download.prss.microsoft.com/dbazure/download/stable/5333c1dd678257d8b3d71cbd683e0923ad2d3d0d/VSCode-win32-x64-1.151.1.zip'
+          $dir = Join-Path $env:RUNNER_TEMP "fulcrum-code-$([guid]::NewGuid())"
+          New-Item -ItemType Directory -Path $dir | Out-Null
+          $zip = Join-Path $dir 'vscode.zip'
+          Invoke-WebRequest $url -OutFile $zip -MaximumRetryCount 2
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne '4e6ab3d7468ea9c0aeb743c81a38af44031605be9e410f62d6f830ed5e46d75a') {
+            throw 'Unexpected VS Code archive digest'
+          }
+          tar.exe -xf $zip -C $dir
+          if ($LASTEXITCODE -ne 0) { throw 'VS Code extraction failed' }
+          "FULCRUM_CODE_FIXTURE=$dir" >> $env:GITHUB_ENV
       - name: Run executable product acceptance
         run: raco rivet acceptance --json
       - name: Require generated Windows client to be current
