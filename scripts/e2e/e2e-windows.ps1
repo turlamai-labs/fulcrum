@@ -16,6 +16,8 @@ public static class FulcrumNative {
     public static extern bool PostMessage(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam);
     [DllImport("user32.dll")]
     public static extern bool IsWindowVisible(IntPtr hwnd);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    public static extern IntPtr GetPropW(IntPtr hwnd, string name);
     [DllImport("user32.dll")]
     public static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")]
@@ -60,6 +62,21 @@ function Wait-Until {
         Start-Sleep -Milliseconds 100
     }
     throw "timed out waiting for $Description"
+}
+
+function Assert-FirstShow($Launcher, $Phase) {
+    $hwnd = [IntPtr]::new([int64]$Launcher.Current.NativeWindowHandle)
+    [void](Wait-Until "$Phase visible launcher" { [FulcrumNative]::IsWindowVisible($hwnd) })
+    $state = [FulcrumNative]::GetPropW($hwnd, 'Fulcrum.Acceptance.FirstShow').ToInt64()
+    if ($state -eq 2) { throw "$Phase launcher showed uninitialized scaffold" }
+    if ($state -ne 1) { throw "$Phase missing native first-show evidence" }
+    $footer = Wait-Until "$Phase accessible status footer" {
+        Find-ById $Launcher 'StatusText'
+    } -TimeoutSeconds 10
+    if ($footer.Current.Name -match 'Starting embedded|正在启动') {
+        throw "$Phase visible launcher still reports startup"
+    }
+    Write-Output $footer
 }
 
 function Find-ById {
@@ -177,12 +194,7 @@ try {
         $desktop.FindFirst([System.Windows.Automation.TreeScope]::Children, $condition)
     }
     $query = Wait-Until 'Fulcrum query field' { Find-ById $window 'QueryBox' }
-    # The first visible WinUI frame must be initialized, not the old empty
-    # XAML scaffold showing only the "Search apps" placeholder.
-    $firstStatus = Find-ById $window 'StatusText'
-    if (-not $firstStatus -or $firstStatus.Current.Name -match 'Starting embedded') {
-        throw 'the launcher appeared before the backend completed startup'
-    }
+    [void](Assert-FirstShow $window 'initial')
     [void](Wait-Until 'embedded backend ready status' {
         $status = Find-ById $window 'StatusText'
         if ($status -and $status.Current.Name -match 'Ready') { return $true }
@@ -763,10 +775,7 @@ try {
         $desktop.FindFirst([System.Windows.Automation.TreeScope]::Children, $condition)
     }
     [void](Wait-Until 'restarted query field' { Find-ById $restarted 'QueryBox' })
-    $restartedStatus = Find-ById $restarted 'StatusText'
-    if (-not $restartedStatus -or $restartedStatus.Current.Name -match 'Starting embedded') {
-        throw 'restarted launcher showed uninitialized scaffold'
-    }
+    $restartedStatus = Assert-FirstShow $restarted 'restarted'
 
     # Simulate the Windows Installer Restart Manager close-app handshake
     # against an actually packaged resident process, with the launcher
