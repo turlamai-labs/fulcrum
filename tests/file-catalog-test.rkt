@@ -439,3 +439,39 @@
                        worker (build-path root "windows")))
      (check-equal? (map car (file-index-search db "host" 8)) '("host.cpp"))
      (stop-file-catalog! worker))))
+
+(when (and (eq? (system-type 'os) 'unix)
+           (file-exists? "/proc/sys/fs/inotify/max_user_watches"))
+  (test-case "Linux watches newly populated subtrees without re-querying providers"
+    (with-temp-tree
+     (lambda (dir)
+       (define root (build-path dir "Documents"))
+       (define db (build-path dir "catalog.sqlite3"))
+       (define engine
+         (make-engine #:clipboard-store #f #:snippet-store #f #:plugin-manager #f
+                      #:file-index-path db #:file-catalog-roots (list root)))
+       (define (await expected)
+         (let loop ([remaining 200])
+           (define hits (map car (file-index-search db "liveprobe" 8)))
+           (cond [(equal? hits expected) (void)]
+                 [(zero? remaining) (check-equal? hits expected)]
+                 [else (sleep 0.025) (loop (sub1 remaining))])))
+       (make-directory root)
+       (dynamic-wind
+         void
+         (lambda ()
+           (engine-start-file-catalog! engine)
+           (check-not-false (file-catalog-wait (engine-file-catalog-worker engine) 10))
+           (check-true (thread? (engine-catalog-arm-thread engine)))
+           (define folder (build-path root "新建" "nested"))
+           (define created (build-path folder "liveprobe-1.txt"))
+           (define renamed (build-path folder "liveprobe-2.txt"))
+           (touch (build-path root "node_modules" "liveprobe-secret.txt"))
+           (touch created)
+           (await '("liveprobe-1.txt"))
+           (rename-file-or-directory created renamed)
+           (await '("liveprobe-2.txt"))
+           (delete-file renamed)
+           (await '()))
+         (lambda () (engine-stop! engine)))
+       (check-true (thread-dead? (engine-catalog-arm-thread engine)))))))

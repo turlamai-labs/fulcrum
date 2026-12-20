@@ -34,6 +34,7 @@
          "convert.rkt"
          "emoji.rkt"
          "file-catalog.rkt"
+         "linux-catalog.rkt"
          "files.rkt"
          "fs-watch.rkt"
          "fuzzy.rkt"
@@ -881,22 +882,21 @@
      (engine-file-catalog-lock engine)
      (lambda ()
        (unless (engine-file-catalog-worker engine)
+         (define monitor (and (eq? (engine-file-search-os engine) 'unix)
+                              (make-linux-monitor)))
          (define worker
            (start-file-catalog! (engine-file-index-path engine)
                                 (engine-file-catalog-roots engine)
+                                #:before-list (lambda (dir) (monitor-add! monitor dir))
                                 #:on-progress (engine-file-catalog-nudge engine)))
          (set-engine-file-catalog-worker! engine worker)
-         ;; Watcher arming is deferred (issue #99): on the packaged
-         ;; embedded runtime the armed watchers publish but never
-         ;; reconcile — filesystem events stop flowing into the catalog
-         ;; (verified on a clean Windows VM: catalog ready, new files in
-         ;; watched roots never land). The same code reconciles fine
-         ;; under plain racket.exe CI, so the delta is the embedded
-         ;; runtime, and it stays under investigation; the fs-watch
-         ;; suite and this machinery stay in the tree for it. Scanning
-         ;; behavior is the proven 0.16.x model: once per process, on
-         ;; the first find query.
-         (void))))))
+         ;; Windows uses its WinUI watcher. Linux arms during the walk,
+         ;; and consumes queued events only after the scanner commits.
+         (when monitor
+           (set-engine-catalog-arm-thread!
+            engine
+            (thread (lambda ()
+                      (monitor-run! monitor worker (engine-file-catalog-nudge engine)))))))))))
 
 (define (engine-file-catalog-status engine)
   (define worker (engine-file-catalog-worker engine))
@@ -978,7 +978,10 @@
      [(idle) "run find <query> to index your folders and fixed drives in the background"]
      [(starting scanning) (format "~a of ~a search roots complete" completed total)]
      [(ready) (format "~a search roots complete · the live catalog answers instantly; OS-managed trees stay on the OS index" completed)]
-     [(partial) "some folders could not be read; existing entries were preserved and platform search fills the gaps"]
+     [(partial)
+      (if (equal? (file-catalog-status-error status) "live-watch-limit")
+          "Live updates are incomplete. Check folder access and the inotify watch limit, then restart Fulcrum."
+          "some folders could not be read; existing entries were preserved and platform search fills the gaps")]
      [(cancelled) "the next app session can rebuild the local catalog"]
      [else "the platform search remains available; restart Fulcrum to retry the local catalog"])
    "File" "" "doc" "" (symbol->string state)

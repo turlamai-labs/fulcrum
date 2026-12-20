@@ -271,6 +271,7 @@
 (define (start-file-catalog! index-path roots
                              #:batch-size [batch-size 1000]
                              #:list-directory [list-directory safe-directory-list]
+                             #:before-list [before-list void]
                              #:on-progress [on-progress void]
                              #:on-complete [on-complete void])
   (unless (and (exact-positive-integer? batch-size) (<= batch-size 10000))
@@ -329,7 +330,10 @@
              (hash-set! root-generations (path->string root) generation)
              (generator ()
                (case (scan-root! index-path root generation cancel batch-size
-                                 list-directory committed!)
+                                 (lambda (dir)
+                                   (before-list dir)
+                                   (list-directory dir))
+                                 committed!)
                  [(complete)
                   (unless (file-index-finish-scan! index-path (path->string root) generation)
                     (error 'file-catalog "index reconciliation failed"))
@@ -390,7 +394,7 @@
 ;; may be duplicated or lost; this operation is idempotent and lost
 ;; events are healed by the next full scan. Returns #f when the
 ;; directory is outside every root or the catalog never scanned it.
-(define (reconcile-directory-in-catalog! worker directory)
+(define (reconcile-directory-in-catalog! worker directory #:children [children void])
   ;; The reconcile dir can arrive with a trailing separator — Windows
   ;; notifications derive it from a watcher root that already ends in
   ;; one, and appending sep-string then doubles the separator, which
@@ -468,6 +472,7 @@
                  [generation
                   (hash-ref (file-catalog-worker-root-generations worker)
                             root-str 0)])
+            (children child-dirs)
             (file-index-reconcile-directory!
              (file-catalog-worker-index-path worker)
              root-str generation
