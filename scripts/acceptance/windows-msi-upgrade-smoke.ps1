@@ -1,12 +1,13 @@
 # Windows MSI real installed-version upgrade smoke.
 # This validates the *installer* lifecycle, not the in-app MsiHandoff UI or
 # Ed25519 feed authorization; both require a separate signed-feed E2E test.
-# Uses immutable Fulcrum v0.13.1 -> v0.13.2 public release assets.
+# Keep the legacy installer pair and exercise current releases with -CheckEvents.
 # Also verifies actual installed WinUI/backend cold launch after each MSI step.
 [CmdletBinding()]
 param(
   [string]$OldVersion = "0.13.1",
-  [string]$NewVersion = "0.13.2"
+  [string]$NewVersion = "0.13.2",
+  [switch]$CheckEvents
 )
 $ErrorActionPreference = "Stop"
 Set-StrictMode -Version Latest
@@ -16,6 +17,7 @@ Set-StrictMode -Version Latest
 # installed WinUI window can initialize its embedded Racket backend.
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
+Add-Type -AssemblyName System.Windows.Forms
 
 if ($OldVersion -eq $NewVersion) {
   throw "Upgrade test requires two different versions"
@@ -56,7 +58,7 @@ function Require-InstalledVersion([string]$version) {
 
 function Assert-InstalledColdLaunch([string]$label) {
   $exe = Join-Path $env:ProgramFiles "Fulcrum\\RivetHost.exe"
-  $dataDir = Join-Path $root ("user-data-" + $label)
+  $dataDir = Join-Path $root "user-data"
   New-Item -ItemType Directory -Path $dataDir -Force | Out-Null
   $savedData = $env:FULCRUM_DATA_DIR
   $savedInstance = $env:FULCRUM_INSTANCE_ID
@@ -66,7 +68,7 @@ function Assert-InstalledColdLaunch([string]$label) {
     # Fulcrum for the runner account. The tested executable is still the
     # actual copy the MSI placed in Program Files.
     $env:FULCRUM_DATA_DIR = $dataDir
-    $env:FULCRUM_INSTANCE_ID = "site.jrtx.fulcrum.installed-smoke.$PID.$label"
+    $env:FULCRUM_INSTANCE_ID = "site.jrtx.fulcrum.installed-smoke.$PID"
     $stdout = Join-Path $root ("startup-" + $label + ".stdout.log")
     $stderr = Join-Path $root ("startup-" + $label + ".stderr.log")
     $process = Start-Process -FilePath $exe -PassThru `
@@ -139,6 +141,51 @@ function Assert-InstalledColdLaunch([string]$label) {
       }
       throw "Installed Fulcrum ($label) did not expose a ready WinUI QueryBox and StatusText in 45s; $diagnostic"
     }
+    if ($CheckEvents -and $label -ne "old-install") {
+      # Check the first post-upgrade process before any restart can hide
+      # a broken backend event channel. Never type into another process.
+      $query.SetFocus()
+      if (-not $query.Current.HasKeyboardFocus) { throw "Query focus missing on $label" }
+      $expression = if ($label -eq "direct-relaunch") { "13*13" } else { "12*12" }
+      $expected = if ($label -eq "direct-relaunch") { "169" } else { "144" }
+      Set-Clipboard -Value "pending-$label"
+      [System.Windows.Forms.SendKeys]::SendWait($expression)
+      $resultCondition = [System.Windows.Automation.PropertyCondition]::new(
+        [System.Windows.Automation.AutomationElement]::NameProperty, $expected)
+      $deadline = [DateTime]::UtcNow.AddSeconds(20)
+      do {
+        $result = $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $resultCondition)
+        if ($null -ne $result) { break }
+        Start-Sleep -Milliseconds 150
+      } while ([DateTime]::UtcNow -lt $deadline)
+      if ($null -eq $result -or -not $query.Current.HasKeyboardFocus) {
+        throw "Missing calculator result or lost focus on $label"
+      }
+      [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
+      $deadline = [DateTime]::UtcNow.AddSeconds(15)
+      do {
+        $copied = [string](Get-Clipboard -Raw -ErrorAction SilentlyContinue)
+        if ($copied.TrimEnd() -eq $expected) { break }
+        Start-Sleep -Milliseconds 200
+      } while ([DateTime]::UtcNow -lt $deadline)
+      if ($copied.TrimEnd() -ne $expected) { throw "Missing clipboard event on $label" }
+      Write-Host "PASS: $label calculator and clipboard event"
+      if ($label -eq "direct-relaunch") {
+        if ($process.WaitForExit(65000)) { throw "Resident quit early with $($process.ExitCode)" }
+        $summon = if ($observed.LastStatus -match 'Ctrl\+Alt\+Space') { '^% ' } else { '% ' }
+        [System.Windows.Forms.SendKeys]::SendWait($summon)
+        $deadline = [DateTime]::UtcNow.AddSeconds(15)
+        do {
+          $focused = [System.Windows.Automation.AutomationElement]::FocusedElement
+          if ($focused -and $focused.Current.ProcessId -eq $process.Id -and
+              $focused.Current.AutomationId -eq "QueryBox") { break }
+          Start-Sleep -Milliseconds 150
+        } while ([DateTime]::UtcNow -lt $deadline)
+        if (!$focused -or $focused.Current.ProcessId -ne $process.Id -or
+            $focused.Current.AutomationId -ne "QueryBox") { throw "Resident failed to summon" }
+        Write-Host "PASS: direct relaunch survived 65 seconds and regained keyboard focus"
+      }
+    }
     Write-Host "PASS: $label installed EXE launched real WinUI and initialized backend"
   } finally {
     $env:FULCRUM_DATA_DIR = $savedData
@@ -162,12 +209,21 @@ function Get-OfficialMsi([string]$version) {
   $destination = Join-Path $root $filename
   $shaFile = "$destination.sha256"
   Invoke-WebRequest -Uri "$base/$filename" -OutFile $destination -MaximumRedirection 5
+  # Recent releases publish SHA256SUMS instead of individual sidecars.
+  $pinned = @{
+    "0.19.3" = "6fb782916fc962224d6064fb7e51f975b2b2ae2294c9e0d6308271f7470493f5"
+    "0.19.5" = "4f625adcd16a7b46243bd99e21289c8e3a9af3393177483d52ab278c2e1ea4e8"
+  }
+  if ($pinned.ContainsKey($version)) {
+    $expected = $pinned[$version]
+  } else {
   Invoke-WebRequest -Uri "$base/$filename.sha256" -OutFile $shaFile -MaximumRedirection 5
   $checksumText = (Get-Content -LiteralPath $shaFile -Raw).Trim()
   if ($checksumText -notmatch "(?i)^([0-9a-f]{64})\s+\*?\S+") {
     throw "Official checksum sidecar is missing SHA-256: $shaFile"
   }
   $expected = $Matches[1].ToLowerInvariant()
+  }
   $actual = (Get-FileHash -LiteralPath $destination -Algorithm SHA256).Hash.ToLowerInvariant()
   if ($actual -ne $expected) {
     throw "Published MSI hash mismatch for $version"
@@ -234,6 +290,8 @@ try {
   Invoke-Msi "i" $new "upgrade-new"
   Require-InstalledVersion $NewVersion
   Assert-InstalledColdLaunch "upgraded-install"
+  # The previous probe force-stopped its own process in finally.
+  if ($CheckEvents) { Assert-InstalledColdLaunch "direct-relaunch" }
   Write-Host "PASS: major upgrade $OldVersion -> $NewVersion removed the previous registration"
 
   # The old MSI must refuse a downgrade, preserving the working new app.
