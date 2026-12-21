@@ -78,6 +78,25 @@
            (format "settings.section.~a" section))]
     [_ '()]))
 
+(test-case "Windows launcher preferences survive restart and reject bad values"
+  (call-with-dir
+   (lambda (dir)
+     (define path (build-path dir "settings.json"))
+     (define s (make-settings-manager path))
+     (check-equal? (settings-get s 'windows-display) "pointer")
+     (check-equal? (settings-get s 'windows-reset-seconds) 30)
+     (for ([v '("pointer" "primary" "active")])
+       (check-true (settings-set! s 'windows-display v)))
+     (for ([v '(0 1 180)])
+       (check-equal? (settings-coerce 'windows-reset-seconds (number->string v)) (cons #t v))
+       (check-true (settings-set! s 'windows-reset-seconds v)))
+     (check-equal? (settings-get (make-settings-manager path) 'windows-display) "active")
+     (check-equal? (settings-get (make-settings-manager path) 'windows-reset-seconds) 180)
+     (for ([v '("-1" "181" "1.5" "off")])
+       (check-false (car (settings-coerce 'windows-reset-seconds v))))
+     (check-false (car (settings-coerce 'windows-display "stale-id")))
+     (check-false (memq 'windows-display (settings-exportable-keys 'appearance))))))
+
 ;; ---- schema ----------------------------------------------------------------
 
 (test-case "the new preferences have typed defaults"
@@ -98,6 +117,8 @@
 (test-case "coercion follows the key's own validator"
   ;; The literal first, then the on/off words the wire carries, then a number.
   (check-equal? (settings-coerce 'theme "dark") '(#t . "dark"))
+  (check-equal? (settings-coerce 'clipboard-enabled "0") '(#t . #f))
+  (check-equal? (settings-coerce 'clipboard-enabled "1") '(#t . #t))
   (check-equal? (settings-coerce 'clipboard-enabled "off") '(#t . #f))
   (check-equal? (settings-coerce 'clipboard-retention-days "7") '(#t . 7))
   (check-equal? (settings-coerce 'max-results "9") '(#t . 9))
@@ -116,8 +137,11 @@
        (for/list ([row (in-list rows)]
                   #:when (and (eq? (car row) 'setting) (eq? (list-ref row 2) 'general)))
          (list-ref row 1)))
-     (check-equal? general '(language theme hotkey max-results
-                             no-results-fallback web-search-enabled default-engine))
+     (check-equal? general
+                   (append '(language theme hotkey max-results
+                             no-results-fallback web-search-enabled default-engine)
+                           (if (eq? (system-type 'os) 'windows)
+                               '(windows-display windows-reset-seconds) '())))
      ;; The list opens with the pages in sidebar order, then each page's
      ;; sections and rows; a section heading precedes the rows it names.
      (check-equal? (take rows 2) '((page general workspace) (section general basics)))

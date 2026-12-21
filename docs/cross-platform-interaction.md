@@ -146,3 +146,56 @@ global input.
 先收敛交互与真实更新/签名门禁，再做窄范围的新增工作流 Pro。保留已有免费能力，平台机制遵循原生惯例。
 
 执行场景与完成标准见[本仓审查 issue](https://github.com/turlamai/fulcrum/issues/88)及家族[交付标准](https://github.com/turlamai/turlamai.github.io/blob/master/docs/PRODUCT-STANDARD.md)。未完成的跨平台、硬件或真实支付验证仍是显式门禁；本节不表示这些验证已通过。后续一次认领一个切片，证据回填本文件与 issue。
+
+## Windows launcher display and session
+
+Settings → General → Search controls one resident launcher, regardless of the
+number of displays. The launcher uses the same process, HWND, query, results,
+selection and navigation stack. No search history or per-display snapshot is
+written by this feature. Other platforms keep their current behavior.
+
+* **Launcher display** (windows-display) defaults to pointer. Active window
+  samples the foreground window before activation, falling back to the pointer
+  for a missing, minimized, desktop or launcher window. Primary uses the OS
+  primary. A missing pointer or an invalidated monitor falls back to primary.
+  Resolve again on every summon. Scaling, work-area and topology changes fit a
+  visible launcher on its current display or the surviving primary. They never
+  clear input or summon a hidden panel.
+* **Return to root after hiding** (windows-reset-seconds) accepts 0 through 180
+  whole seconds. Default 30. Zero clears immediately. The first hide starts a
+  monotonic deadline. At or after it the next view is root even if Windows
+  delayed the timer. Shorter hides preserve the current session. A successful
+  change applies to a pending hide from its original start. The settings use
+  the existing preference store and are excluded from appearance exports.
+* Focus loss and closing the launcher hide it. Explicit Quit and installer
+  shutdown still terminate it. Escape belongs to the focused panel only.
+  IME composition takes priority, then actions, detail, AI, query and hide.
+  An Escape in another app is never a launcher command.
+
+### Windows verification procedure
+
+Run the portable policy test from the repository root with
+`g++ -std=c++17 tests/windows-launcher-policy.cpp -o policy && ./policy`.
+Its monitors and clock are simulated. The packaged Windows acceptance script
+uses another app window, real activation, the global shortcut, UI Automation
+and SendKeys. It records screen count and writes 180, 1 and 0 through the native number box, checks expiry at one second in the same process and verifies immediate reset after relaunch. That exercise alone cannot certify
+physical monitor transitions.
+
+For a physical three-display run, record build SHA, Windows version, monitor
+bounds, work areas, scale factors, HWND and PID. Put B left of primary A and
+C above it, use 100/150/200 percent scaling and a non-bottom taskbar if
+available. Repeat with a non-primary monitor disconnected.
+
+1. On A enter 12*12, select a result and open Ctrl+K. Click an editor on B.
+   Check the launcher hides, PID survives and Esc goes to the editor.
+2. Move the pointer to C without activating it. Within the configured interval
+   summon with the global shortcut. Pointer must land on C, active window on B,
+   primary on A. Confirm the same HWND, query, selection and action layer.
+   Check first-frame size and position against the target work area.
+3. Press Esc separately for actions, query, hide. Repeat with results focused,
+   a detail view and IME composition. No external Esc should change the query.
+4. Try 0, 1 and 180 seconds, just before and after expiry. Restart to check
+   persistence. Repeated hidden notifications must not restart the interval.
+5. Disconnect the target while visible and hidden. Change scaling and taskbar
+   position. Check the panel stays reachable without an extra summon or
+   losing the session. Reconnect and repeat from each display.

@@ -16,7 +16,7 @@ struct I18nEntry {
   std::string_view en;
 };
 
-inline constexpr std::array<I18nEntry, 429> kI18nTable{{
+inline constexpr std::array<I18nEntry, 436> kI18nTable{{
     {"aboutContent", "\344\270\200\351\224\256\345\215\263\350\276\276 \342\200\224 \345\272\224\347\224\250\343\200\201\345\211\252\350\264\264\346\235\277\343\200\201\347\211\207\346\256\265\343\200\201\347\252\227\345\217\243\347\256\241\347\220\206\344\270\216 BYOK AI\357\274\214\345\260\275\345\234\250\344\270\200\344\270\252\351\235\242\346\235\277", "One keystroke, everything within reach \342\200\224 apps, clipboard, snippets, window management and BYOK AI in one panel"},
     {"aboutLicense", "\344\273\245 Business Source License 1.1 \346\216\210\346\235\203\345\217\221\345\270\203", "Released under the Business Source License 1.1"},
     {"aboutReportIssue", "\351\227\256\351\242\230\345\217\215\351\246\210", "Report an Issue"},
@@ -178,6 +178,8 @@ inline constexpr std::array<I18nEntry, 429> kI18nTable{{
     {"settings.hint.update-auto-check", "\346\234\200\345\244\232\346\257\217\345\233\233\345\260\217\346\227\266\344\270\200\346\254\241\357\274\233\351\232\217\346\227\266\345\217\257\344\273\216\346\211\230\347\233\230\350\217\234\345\215\225\346\211\213\345\212\250\346\243\200\346\237\245\343\200\202", "At most once every four hours. You can always check from the tray menu."},
     {"settings.hint.web-search-enabled", "\346\217\220\344\276\233 bang \345\277\253\346\215\267\346\226\271\345\274\217\357\274\210!g\343\200\201!d\342\200\246\357\274\211\344\270\216\347\275\221\351\241\265\345\233\236\351\200\200\350\241\214\343\200\202", "Offer bang shortcuts (!g, !d\342\200\246) and the web fallback row."},
     {"settings.hint.window-enabled", "\346\217\220\344\276\233\345\267\246\345\215\212\345\261\217\343\200\201\345\217\263\345\215\212\345\261\217\343\200\201\346\234\200\345\244\247\345\214\226\347\255\211\345\271\263\351\223\272\345\221\275\344\273\244\343\200\202", "Offer left half, right half, maximize and the other tiling commands."},
+    {"settings.hint.windows-display", "\346\257\217\346\254\241\345\224\244\351\206\222\346\227\266\351\200\211\346\213\251\351\235\242\346\235\277\346\211\200\345\234\250\347\232\204\346\230\276\347\244\272\345\231\250\343\200\202", "Choose the display each time you summon the panel."},
+    {"settings.hint.windows-reset-seconds", "0 \350\241\250\347\244\272\347\253\213\345\215\263\350\277\224\345\233\236\357\274\214\346\234\200\351\225\277\344\277\235\347\225\231 180 \347\247\222\343\200\202", "Use 0 for immediate reset or keep the session for up to 180 seconds."},
     {"settings.hotkey", "\345\220\257\345\212\250\345\277\253\346\215\267\351\224\256", "Launcher shortcut"},
     {"settings.hotkey.placeholder", "\350\201\232\347\204\246\345\220\216\346\214\211\344\270\213\345\277\253\346\215\267\351\224\256", "Focus and press a shortcut"},
     {"settings.hotkey.unsupported", "\344\270\215\346\224\257\346\214\201\350\257\245\345\277\253\346\215\267\351\224\256\357\274\214\350\257\267\345\275\225\345\210\266\345\205\266\344\273\226\347\273\204\345\220\210\343\200\202", "That shortcut is not supported. Record another combination."},
@@ -265,6 +267,9 @@ inline constexpr std::array<I18nEntry, 429> kI18nTable{{
     {"settings.opt.theme.dark", "\346\267\261\350\211\262", "Dark"},
     {"settings.opt.theme.light", "\346\265\205\350\211\262", "Light"},
     {"settings.opt.theme.system", "\350\267\237\351\232\217\347\263\273\347\273\237", "System"},
+    {"settings.opt.windows-display.active", "\346\264\273\345\212\250\347\252\227\345\217\243\346\211\200\345\234\250\345\261\217", "Active window"},
+    {"settings.opt.windows-display.pointer", "\351\274\240\346\240\207\346\211\200\345\234\250\345\261\217", "Pointer"},
+    {"settings.opt.windows-display.primary", "\344\270\273\345\261\217", "Primary"},
     {"settings.page.ai", "\351\205\215\347\275\256\346\234\215\345\212\241\345\225\206\343\200\201\345\223\215\345\272\224\350\241\214\344\270\272\344\270\216\346\225\260\346\215\256\350\276\271\347\225\214\343\200\202", "Configure your provider, response behavior and data boundaries."},
     {"settings.page.apps", "\346\216\247\345\210\266\345\223\252\344\272\233\345\272\224\347\224\250\345\217\257\344\273\245\345\207\272\347\216\260\345\234\250\346\220\234\347\264\242\347\273\223\346\236\234\344\270\255\343\200\202", "Control which applications can appear in search."},
     {"settings.page.calculator", "\350\256\276\347\275\256\345\206\205\350\201\224\350\256\241\347\256\227\344\270\216\346\215\242\347\256\227\347\232\204\346\240\274\345\274\217\343\200\202", "Set the format of inline calculations and conversions."},
@@ -401,6 +406,8 @@ inline constexpr std::array<I18nEntry, 429> kI18nTable{{
     {"settings.wf.trace", "\350\204\261\346\225\217\350\260\203\350\257\225\350\267\237\350\270\252", "Redacted debug trace"},
     {"settings.wf.trace-page", "\350\267\237\350\270\252\347\254\254 {0} \351\241\265", "Trace page {0}"},
     {"settings.window-enabled", "\347\252\227\345\217\243\345\221\275\344\273\244", "Window commands"},
+    {"settings.windows-display", "\345\224\244\351\206\222\346\230\276\347\244\272\345\231\250", "Launcher display"},
+    {"settings.windows-reset-seconds", "\351\232\220\350\227\217\345\220\216\350\277\224\345\233\236\346\240\271\346\220\234\347\264\242\357\274\210\347\247\222\357\274\211", "Return to root after hiding (seconds)"},
     {"settings.write.failed", "{0}\357\274\232\350\256\276\347\275\256\344\277\235\345\255\230\345\244\261\350\264\245\343\200\202", "{0}: the setting could not be saved."},
     {"startingStatus", "\346\255\243\345\234\250\345\220\257\345\212\250\345\206\205\345\265\214 Racket CS\342\200\246", "Starting embedded Racket CS\342\200\246"},
     {"trayAbout", "\345\205\263\344\272\216 Fulcrum", "About Fulcrum"},

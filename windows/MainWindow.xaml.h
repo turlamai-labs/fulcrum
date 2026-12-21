@@ -1,6 +1,7 @@
 #pragma once
 
 #include "pch.h"
+#include "LauncherPolicy.h"
 #include "MainWindow.g.h"
 #include "GeneratedBackend.hpp"
 #include "FsWatchHost.h"
@@ -59,6 +60,8 @@ struct MainWindow : MainWindowT<MainWindow> {
   // XAML event handlers (MainWindow.xaml).
   void QueryBox_TextChanged(winrt::Windows::Foundation::IInspectable const&,
                             Microsoft::UI::Xaml::Controls::TextChangedEventArgs const&);
+  void Panel_PreviewKeyDown(winrt::Windows::Foundation::IInspectable const&,
+      Microsoft::UI::Xaml::Input::KeyRoutedEventArgs const&);
   void QueryBox_KeyDown(winrt::Windows::Foundation::IInspectable const&,
                         Microsoft::UI::Xaml::Input::KeyRoutedEventArgs const&);
   void ResultsList_DoubleTapped(
@@ -139,7 +142,16 @@ struct MainWindow : MainWindowT<MainWindow> {
   std::map<int, rivet_app::ResultRow> command_hotkeys_;
   int next_command_slot_{0x1000};
   std::uint64_t command_revision_{0};
-  void ShowLauncher(bool reset_query = true);
+  void ShowLauncher();
+  void ResetToRoot();
+  void ScheduleReset();
+  void ApplyPanelPreference(std::string const& key, std::string const& value);
+  launcher::Display display_policy_{launcher::Display::pointer};
+  launcher::Session session_;
+  std::uint64_t navigation_epoch_{0};
+  bool suppress_ai_{false};
+  bool positioning_{false};
+  HMONITOR positioning_target_{nullptr};
   void HideLauncher();
   void ApplyLanguage();
   void MoveSelection(int delta);

@@ -6,7 +6,7 @@
          racket/string)
 
 ;; Static gate for launcher geometry on mixed-DPI multi-monitor desks
-;; (design/DESIGN.md "启动窗几何与多显示器"). Every summon follows the
+;; (design/DESIGN.md "启动窗几何与多显示器"). By default each summon follows the
 ;; pointer's monitor and fits the 680x640 design ceiling to that monitor's
 ;; work area with margins: at most 55% of its width and 65% of its height
 ;; (clamping alone left the panel covering 85% of a 1280x800 screen). All
@@ -26,7 +26,9 @@
 (define (read-source path)
   (string-replace (file->string path) "\r\n" "\n"))
 
+(define-runtime-path policy-path "../windows/LauncherPolicy.h")
 (define windows-source (read-source windows-path))
+(define policy (read-source policy-path))
 (define linux-source (read-source linux-path))
 (define macos-source (read-source macos-path))
 (define design-source (read-source design-path))
@@ -37,30 +39,30 @@
 (check-true (string-contains? windows-source "MDT_EFFECTIVE_DPI")
             "position_launcher must size from the target monitor's effective DPI")
 (check-true (string-contains? windows-source "MonitorFromPoint(cursor, MONITOR_DEFAULTTONEAREST)")
-            "every summon must follow the pointer's monitor, not the primary work area")
-(check-true (string-contains? windows-source "if (msg == WM_DPICHANGED && self != nullptr)")
+            "default summon must follow the pointer's monitor, not the primary work area")
+(check-true (string-contains? windows-source "if (self && (msg == WM_DPICHANGED")
             "the window subclass must handle WM_DPICHANGED")
 ;; The handler lets WinUI update its rasterization scale first, then
 ;; re-asserts the monitor-aware geometry — swallowing the message outright
 ;; would strand the XAML island at the old scale.
 (define dpi-handler
-  (let ([start (string-find windows-source "if (msg == WM_DPICHANGED && self != nullptr)")])
+  (let ([start (string-find windows-source "if (self && (msg == WM_DPICHANGED")])
     (substring windows-source start (+ start 1400))))
 (check-true (string-contains? dpi-handler "DefSubclassProc(hWnd, msg, wParam, lParam)")
             "WM_DPICHANGED must chain to WinUI before repositioning")
-(check-true (string-contains? dpi-handler "position_launcher(hWnd)")
+(check-true (string-contains? dpi-handler "position_launcher(hWnd, self->positioning_target_")
             "WM_DPICHANGED must re-assert the monitor-aware geometry")
 ;; The fit compares physical pixels with physical pixels: the design size is
 ;; scaled by the target monitor's DPI before the percentage cap.
-(check-true (string-contains? windows-source "workWidth * kWorkWidthPercent / 100")
+(check-true (string-contains? policy "workWidth * kWorkWidthPercent / 100")
             "Windows must cap the panel at kWorkWidthPercent of the work-area width")
-(check-true (string-contains? windows-source "workHeight * kWorkHeightPercent / 100")
+(check-true (string-contains? policy "workHeight * kWorkHeightPercent / 100")
             "Windows must cap the panel at kWorkHeightPercent of the work-area height")
-(check-true (string-contains? windows-source "constexpr int kWorkWidthPercent = 55;")
+(check-true (string-contains? policy "constexpr int kWorkWidthPercent = 55;")
             "the Windows width share must match the design contract (55%)")
-(check-true (string-contains? windows-source "constexpr int kWorkHeightPercent = 65;")
+(check-true (string-contains? policy "constexpr int kWorkHeightPercent = 65;")
             "the Windows height share must match the design contract (65%)")
-(check-true (string-contains? windows-source "LauncherSize const size = fit_launcher_size(workWidth, workHeight, dpiX, dpiY)")
+(check-true (string-contains? windows-source "launcher::fit(work.left, work.top")
             "position_launcher must summon with the fitted size, not the raw design size")
 (check-false (string-contains? windows-source "std::min(workWidth, ::MulDiv(kWindowWidth")
              "the bare work-area clamp is not the sizing rule any more")

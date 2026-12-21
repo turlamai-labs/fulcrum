@@ -96,6 +96,14 @@
          ;; (docs/design-system.md "Panel size").
          "Maximum results shown in the list"
          '(general basics number (5 12)))
+   'windows-display
+   (list (one-of '("pointer" "active" "primary")) "pointer"
+         "Display for the Windows launcher"
+         '(general search select ("pointer" "active" "primary")))
+   'windows-reset-seconds
+   (list (integer-in 0 180) 30
+         "Hidden time before the Windows launcher returns to root"
+         '(general search number (0 180)))
    'no-results-fallback
    (list (one-of '("web" "ai" "none")) "web"
          "What the list offers when nothing matches: a web search, an AI prompt, or nothing"
@@ -264,7 +272,7 @@
 ;; the contract test fails so the order gets declared rather than drifting.
 (define page-row-order
   '((general language theme hotkey max-results
-             no-results-fallback web-search-enabled default-engine)
+             no-results-fallback web-search-enabled default-engine windows-display windows-reset-seconds)
     (files files-in-launcher)
     (clipboard clipboard-enabled clipboard-limit clipboard-retention-days
                clipboard-types clipboard-default-action clipboard-mask-sensitive)
@@ -316,10 +324,12 @@
   (define valid? (car (spec-ref key)))
   (cond
     [(valid? value) (cons #t value)]
-    [(and (string? value) (member (string-trim value) '("true" "1" "on")))
-     (if (valid? #t) (cons #t #t) (cons #f #f))]
-    [(and (string? value) (member (string-trim value) '("false" "0" "off")))
-     (if (valid? #f) (cons #t #f) (cons #f #f))]
+    ;; Numeric settings also accept 0 and 1. Only consume these spellings
+    ;; as booleans if the setting itself accepts that type.
+    [(and (string? value) (member (string-trim value) '("true" "1" "on")) (valid? #t))
+     (cons #t #t)]
+    [(and (string? value) (member (string-trim value) '("false" "0" "off")) (valid? #f))
+     (cons #t #f)]
     [(and (string? value) (string->number (string-trim value)))
      => (lambda (n) (if (valid? n) (cons #t n) (cons #f #f)))]
     [else (cons #f #f)]))
@@ -339,9 +349,14 @@
                 (or (sync-root-override) (settings-get manager 'sync-root)))
   #t)
 
+(define windows-panel-keys '(windows-display windows-reset-seconds))
+(define (host-setting? key)
+  (or (eq? (system-type 'os) 'windows) (not (memq key windows-panel-keys))))
+
 (define/contract (settings-list manager)
   (-> settings-manager? (listof settings-entry?))
-  (for/list ([key (in-list (sort (hash-keys (settings-manager-schema manager)) symbol<?))])
+  (for/list ([key (in-list (sort (hash-keys (settings-manager-schema manager)) symbol<?))]
+             #:when (host-setting? key))
     (define spec (hash-ref (settings-manager-schema manager) key))
     (define value (settings-get manager key))
     (settings-entry (symbol->string key)
@@ -380,7 +395,7 @@
               g)))
      (define rows
        (sort (for/list ([(key meta) (in-hash by-page)]
-                       #:when (and meta (eq? (list-ref meta 0) page)))
+                       #:when (and meta (host-setting? key) (eq? (list-ref meta 0) page)))
                (cons key meta))
              ;; Declared row order; keys without a declared position follow.
              (lambda (a b)
@@ -404,7 +419,7 @@
                             (settings-value->wire (settings-get manager key)))))))))))
 
 ;; Keys an export may carry, by prototype category. Appearance is the
-;; General page minus the hotkey (a device binding); Features is every
+;; General page minus the hotkey and Windows panel preferences; Features is every
 ;; toggle and select on a Features page — never a free-text field, which can
 ;; hold personal content. AI, Privacy, Sync, credentials, source paths,
 ;; indexes, history, permission grants and startup never leave the device.
@@ -418,6 +433,7 @@
                            (case category
                              [(appearance)
                               (and (eq? (list-ref meta 0) 'general)
+                                   (not (memq key windows-panel-keys))
                                    (not (eq? key 'hotkey)))]
                              [(features) (memq (list-ref meta 0) feature-pages)]
                              [else #f]))))

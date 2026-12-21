@@ -49,60 +49,49 @@ constexpr int kTrayMenuUpdates = 5;
 // Application-owned RegisterHotKey IDs must be in 0x0000..0xBFFF.
 constexpr int kHotkeyIdPrimary = 0x711C;
 constexpr int kHotkeyIdFallback = 0x711D;
-constexpr int kWindowWidth = 680;  // WinUI device-independent pixels (96 DPI)
-// Stable launcher geometry: results must not resize the visible window.
-// position_launcher fits the panel to the active monitor's work area.
-constexpr int kWindowHeight = 640;
-// The design size is a ceiling, not a fixed frame. Clamping alone left a
-// 680x640 panel covering 85% of a 1280x800 work area. The panel therefore
-// keeps margins: at most 55% of the work-area width and 65% of its height
-// (design/DESIGN.md "启动窗几何与多显示器"). Desktops with room keep the
-// design size; the results list scrolls in the shorter panel.
-constexpr int kWorkWidthPercent = 55;
-constexpr int kWorkHeightPercent = 65;
+constexpr UINT_PTR kSessionTimer = 0x46554353;
 
-struct LauncherSize {
-  int width;
-  int height;
-};
-
-LauncherSize fit_launcher_size(int workWidth, int workHeight, UINT dpiX,
-                               UINT dpiY) {
-  int const designWidth = ::MulDiv(kWindowWidth, dpiX, 96);
-  int const designHeight = ::MulDiv(kWindowHeight, dpiY, 96);
-  return {std::min(designWidth, workWidth * kWorkWidthPercent / 100),
-          std::min(designHeight, workHeight * kWorkHeightPercent / 100)};
+HMONITOR primary_monitor() {
+  return ::MonitorFromPoint(POINT{0, 0}, MONITOR_DEFAULTTOPRIMARY);
 }
 
-// WinUI lays out in DIPs, but SetWindowPos receives physical pixels. Use
-// the target monitor's effective DPI, not the DPI of the monitor where the
-// window was last parked. Also pick the pointer's work area on every summon:
-// SPI_GETWORKAREA only describes the primary display on multi-monitor desks.
-void position_launcher(HWND hwnd) {
-  if (hwnd == nullptr) return;
+HMONITOR summon_monitor(HWND panel, launcher::Display policy) {
+  HWND foreground = ::GetForegroundWindow();
+  HMONITOR active = nullptr;
+  if (foreground && foreground != panel && foreground != ::GetDesktopWindow() &&
+      foreground != ::GetShellWindow() && ::IsWindowVisible(foreground) &&
+      !::IsIconic(foreground)) {
+    active = ::MonitorFromWindow(foreground, MONITOR_DEFAULTTONULL);
+  }
   POINT cursor{};
-  HMONITOR monitor = ::GetCursorPos(&cursor)
-      ? ::MonitorFromPoint(cursor, MONITOR_DEFAULTTONEAREST)
-      : ::MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+  HMONITOR pointer = ::GetCursorPos(&cursor)
+      ? ::MonitorFromPoint(cursor, MONITOR_DEFAULTTONEAREST) : nullptr;
+  return launcher::target(policy, pointer, active, primary_monitor());
+}
+
+// A topology change may invalidate a handle between selection and placement.
+// Work areas and SetWindowPos use signed physical desktop coordinates.
+void position_launcher(HWND hwnd, HMONITOR monitor) {
+  if (!hwnd) return;
   MONITORINFO info{};
   info.cbSize = sizeof(info);
-  if (!::GetMonitorInfoW(monitor, &info)) return;
-  RECT const& work = info.rcWork;
-  int const workWidth = work.right - work.left;
-  int const workHeight = work.bottom - work.top;
-  if (workWidth <= 0 || workHeight <= 0) return;
-
-  UINT dpiX = 96;
-  UINT dpiY = 96;
-  if (FAILED(::GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &dpiX, &dpiY))) {
-    dpiX = ::GetDpiForWindow(hwnd);
-    dpiY = dpiX;
+  auto available = [&] {
+    return monitor && ::GetMonitorInfoW(monitor, &info) &&
+           info.rcWork.right > info.rcWork.left && info.rcWork.bottom > info.rcWork.top;
+  };
+  if (!available()) {
+    monitor = primary_monitor();
+    if (!available()) return;
   }
-  LauncherSize const size = fit_launcher_size(workWidth, workHeight, dpiX, dpiY);
-  int const x = work.left + (workWidth - size.width) / 2;
-  int const y = work.top + (workHeight - size.height) / 4;
-  ::SetWindowPos(hwnd, HWND_TOPMOST, x, y, size.width, size.height,
-                 SWP_NOACTIVATE);
+  auto const& work = info.rcWork;
+  UINT dpiX = 96, dpiY = 96;
+  if (FAILED(::GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &dpiX, &dpiY))) {
+    dpiX = dpiY = ::GetDpiForWindow(hwnd);
+  }
+  auto frame = launcher::fit(work.left, work.top, work.right - work.left,
+                             work.bottom - work.top, dpiX, dpiY);
+  ::SetWindowPos(hwnd, HWND_TOPMOST, frame.x, frame.y, frame.width, frame.height,
+                 SWP_NOACTIVATE | SWP_NOOWNERZORDER);
 }
 
 UINT tray_menu_alignment(POINT anchor) {
@@ -1170,6 +1159,9 @@ winrt::fire_and_forget MainWindow::InitializeBackendAsync() {
           auto api = window->api_;
           auto const setting_rows = api->settings_list().get();
           for (auto const& row : setting_rows) {
+            if (row.size() >= 2) window->ApplyPanelPreference(row[0], row[1]);
+          }
+          for (auto const& row : setting_rows) {
             if (row.size() >= 2 && row[0] == "language" &&
                 row[1] == "system") {
               (void)api->set_language(
@@ -1201,7 +1193,7 @@ winrt::fire_and_forget MainWindow::InitializeBackendAsync() {
         // Surface boot failures rather than staying permanently invisible.
         window->FinishNativeSetup();
         window->startup_presented_ = true;
-        window->ShowLauncher(false);
+        window->ShowLauncher();
       }
     });
   }
@@ -1316,7 +1308,7 @@ void MainWindow::FinishNativeSetup() {
       this->HideLauncher();
     });
   }
-  position_launcher(hwnd);
+  position_launcher(hwnd, summon_monitor(hwnd, display_policy_));
 
   // Bootstrap hotkey (Alt+Space, honest fallback) after runtime startup;
   // PullHostSettings re-binds from the persisted setting.
@@ -1356,19 +1348,24 @@ void MainWindow::FinishNativeSetup() {
                           self->HandleHotkeyMessage(msg, wParam, lParam)) {
                         return 0;
                       }
-                      if (msg == WM_DPICHANGED && self != nullptr) {
-                        // Crossing monitors fires WM_DPICHANGED *during*
-                        // position_launcher's SetWindowPos. WinUI then applies
-                        // the system suggested rect — the freshly set physical
-                        // size scaled by the DPI ratio a second time — so the
-                        // first summon on a differently-scaled display came up
-                        // tiny (or huge) and only the second summon, with no
-                        // monitor change left, looked right. Let WinUI update
-                        // its rasterization scale, then re-assert the
-                        // monitor-aware geometry (issue: mixed-DPI desks).
+                      if (self && msg == WM_TIMER && wParam == kSessionTimer) {
+                        self->ScheduleReset();
+                        return 0;
+                      }
+                      if (self && (msg == WM_DPICHANGED || msg == WM_DISPLAYCHANGE ||
+                                   (msg == WM_SETTINGCHANGE && wParam == SPI_SETWORKAREA))) {
+                        // WinUI must update its scale first. During SetWindowPos
+                        // use the original target, never sample the mouse again.
                         LRESULT const result =
                             DefSubclassProc(hWnd, msg, wParam, lParam);
-                        position_launcher(hWnd);
+                        if (!self->positioning_ && !self->quitting_ &&
+                            (self->positioning_target_ || ::IsWindowVisible(hWnd))) {
+                          self->positioning_ = true;
+                          position_launcher(hWnd, self->positioning_target_
+                              ? self->positioning_target_
+                              : ::MonitorFromWindow(hWnd, MONITOR_DEFAULTTOPRIMARY));
+                          self->positioning_ = false;
+                        }
                         return result;
                       }
                       if (msg == WM_CLIPBOARDUPDATE && self != nullptr) {
@@ -1383,9 +1380,8 @@ void MainWindow::FinishNativeSetup() {
                       }
                       // Second launch asks the existing process to reopen.
                       if (msg == fulcrum::windows::kSummonResidentMessage && self != nullptr) {
-                        // Summoning preserves the query and results: hide/show
-                        // cycles are navigation, not a new search. Esc clears.
-                        self->ShowLauncher(false);
+                        // Secondary launches share the global hotkey session.
+                        self->ShowLauncher();
                         return 0;
                       }
                       // Acceptance-only path through the same tray Quit logic.
@@ -1454,7 +1450,7 @@ void MainWindow::FinishNativeSetup() {
                          winrt::Microsoft::UI::Xaml::WindowActivatedEventArgs const& args) {
     if (args.WindowActivationState() ==
             winrt::Microsoft::UI::Xaml::WindowActivationState::Deactivated &&
-        !is_acceptance_run()) {
+        (!is_acceptance_run() || ::GetPropW(WindowHandle(), L"Fulcrum.Acceptance.TestBlur"))) {
       this->HideLauncher();
     }
   });
@@ -1491,7 +1487,7 @@ void MainWindow::HandleTrayMessage(std::uint32_t message, std::int64_t lParam,
       if (AppWindow().IsVisible()) {
         HideLauncher();
       } else {
-        ShowLauncher(false);
+        ShowLauncher();
       }
       break;
     case WM_RBUTTONUP: {
@@ -1522,7 +1518,7 @@ void MainWindow::HandleTrayMessage(std::uint32_t message, std::int64_t lParam,
         // tray invocation is not swallowed after outside-click dismissal.
         ::PostMessageW(hwnd, WM_NULL, 0, 0);
         if (choice == kTrayMenuOpen) {
-          ShowLauncher(false);
+          ShowLauncher();
         } else if (choice == kTrayMenuSettings) {
           ShowSettings();
         } else if (choice == kTrayMenuUpdates) {
@@ -1557,9 +1553,8 @@ bool MainWindow::HandleHotkeyMessage(std::uint32_t, std::uint64_t wParam,
   if (this->AppWindow() && this->AppWindow().IsVisible()) {
     HideLauncher();
   } else {
-    // Summoning preserves the query and results: hide/show cycles are
-    // navigation, not a new search. Esc clears the query explicitly.
-    ShowLauncher(false);
+    // Restore the current session only within the configured interval.
+    ShowLauncher();
   }
   return true;
 }
@@ -1590,7 +1585,7 @@ void MainWindow::OnClipboardUpdate() {
   api_->clipboard_record(to_utf8(text));
 }
 
-void MainWindow::ShowLauncher(bool reset_query) {
+void MainWindow::ShowLauncher() {
   // Never show the UI mid-shutdown.
   if (quitting_) return;
   // An explicit summon (hotkey, second launch, tray) must work even when
@@ -1601,19 +1596,17 @@ void MainWindow::ShowLauncher(bool reset_query) {
   // the panel and kick a search so rows arrive; the automatic startup
   // show still waits for the first native rows (ApplyResults).
   if (!startup_presented_) {
+    // A summon before the initial response owns visibility from now on.
+    // Its late result must not reopen the launcher after an intervening blur.
+    startup_presented_ = true;
     SearchAsync(std::wstring(QueryBox().Text()));
   }
-  if (reset_query) {
-    actions_mode_ = false;
-    HintBar().Text(t("navigationHint"));
-    DismissAiPanel();
-    DismissDetailPanel();
-    QueryBox().Text(L"");
-    SearchAsync(std::wstring(L""));
-  }
-  // Re-evaluate pointer monitor and DPI for every summon; users may have
-  // moved between displays or changed scaling since app startup.
-  position_launcher(WindowHandle());
+  HWND const panel = WindowHandle();
+  positioning_target_ = summon_monitor(panel, display_policy_);
+  ::KillTimer(panel, kSessionTimer);
+  if (session_.summon(::GetTickCount64())) ResetToRoot();
+  position_launcher(panel, positioning_target_);
+  positioning_target_ = nullptr;
   // UI Automation may expose the hidden XAML tree before activation, or
   // publish the footer later than the query box. Latch the native state
   // before the first show so a later successful search cannot mask a flash.
@@ -1640,16 +1633,76 @@ void MainWindow::ShowLauncher(bool reset_query) {
   // never appears and the first keystrokes land nowhere, so the user had
   // to click the panel before it accepted typing. Queue the focus for
   // after the activation tick settles.
-  DispatcherQueue().TryEnqueue([this]() {
-    QueryBox().Focus(winrt::Microsoft::UI::Xaml::FocusState::Programmatic);
+  DispatcherQueue().TryEnqueue([weak = get_weak()]() {
+    auto self = weak.get();
+    if (!self || !::IsWindowVisible(self->WindowHandle()) ||
+        ::GetForegroundWindow() != self->WindowHandle()) return;
+    self->QueryBox().Focus(winrt::Microsoft::UI::Xaml::FocusState::Programmatic);
   });
 }
 
-void MainWindow::HideLauncher() { this->AppWindow().Hide(); }
+void MainWindow::HideLauncher() {
+  if (quitting_ || session_.hidden || !::IsWindowVisible(WindowHandle())) return;
+  session_.hide(::GetTickCount64());
+  this->AppWindow().Hide();
+  ScheduleReset();
+}
+
+void MainWindow::ScheduleReset() {
+  HWND const hwnd = WindowHandle();
+  ::KillTimer(hwnd, kSessionTimer);
+  if (quitting_ || !session_.hidden) return;
+  auto now = ::GetTickCount64();
+  if (session_.expire(now)) {
+    ResetToRoot();
+  } else {
+    ::SetTimer(hwnd, kSessionTimer, static_cast<UINT>(session_.remaining(now)), nullptr);
+  }
+}
+
+void MainWindow::ResetToRoot() {
+  ++navigation_epoch_;
+  ++search_generation_;
+  actions_mode_ = false;
+  search_rows_.clear();
+  actions_parent_id_.clear();
+  actions_parent_arg_.clear();
+  pending_restore_id_.clear();
+  pending_restore_arg_.clear();
+  ActionsModebar().Visibility(winrt::Microsoft::UI::Xaml::Visibility::Collapsed);
+  HintBar().Text(t("navigationHint"));
+  ActionsModeTitle().Text(L"");
+  ActionsModeBadge().Text(L"");
+  suppress_ai_ = true;
+  AiText().Text(L"");
+  DetailText().Text(L"");
+  DetailMetadata().ItemsSource(nullptr);
+  DismissAiPanel();
+  DismissDetailPanel();
+  QueryBox().Text(L"");
+  revision_timer_.Stop();
+  query_timer_.Stop();
+  ApplyResults({});
+  SearchAsync(L"");
+}
+
+void MainWindow::ApplyPanelPreference(std::string const& key, std::string const& value) {
+  if (key == "windows-display") {
+    display_policy_ = launcher::display(value);
+  } else if (key == "windows-reset-seconds" && !value.empty() &&
+             value.size() <= 3 && value.find_first_not_of("0123456789") == std::string::npos) {
+    auto seconds = std::stoul(value);
+    if (seconds > 180) return;
+    ScheduleReset();  // An already expired session cannot be extended.
+    session_.seconds = static_cast<unsigned>(seconds);
+    ScheduleReset();
+  }
+}
 
 void MainWindow::QuitApplication() {
   if (quitting_) return;
   quitting_ = true;
+  ::KillTimer(WindowHandle(), kSessionTimer);
   ClearCommandHotkeys();
   std::fprintf(stderr, "quit: QuitApplication enter\n");
   std::fflush(stderr);
@@ -1886,6 +1939,7 @@ void MainWindow::ApplyHotkey(std::string const& spec) {
 
 void MainWindow::ApplyAiStream(rivet_app::AiStream const& stream) {
   UpdatePanelHeight();
+  if (suppress_ai_) return;
   if (stream.phase == "idle") {
     DismissAiPanel();
     return;
@@ -2007,12 +2061,42 @@ void MainWindow::PullHostSettings() {
 void MainWindow::QueryBox_TextChanged(
     winrt::Windows::Foundation::IInspectable const&,
     Microsoft::UI::Xaml::Controls::TextChangedEventArgs const&) {
+  ++navigation_epoch_;
   // Invalidate any previous response immediately, even during debounce.
   // Coalescing edits prevents overlapping PowerShell searches for prefixes.
   search_generation_.fetch_add(1);
   revision_timer_.Stop();
   query_timer_.Stop();
   query_timer_.Start();
+}
+
+// A routed key on the panel root covers both tab stops. There is no
+// desktop Escape hook. Do not consume another app's input or an IME cancel.
+void MainWindow::Panel_PreviewKeyDown(
+    winrt::Windows::Foundation::IInspectable const&,
+    Microsoft::UI::Xaml::Input::KeyRoutedEventArgs const& args) {
+  if (args.Key() != winrt::Windows::System::VirtualKey::Escape || args.Handled()) return;
+  HWND hwnd = WindowHandle();
+  auto const visible = winrt::Microsoft::UI::Xaml::Visibility::Visible;
+  auto step = launcher::escape(::IsWindowVisible(hwnd) != FALSE,
+      ::GetForegroundWindow() == hwnd && ::GetFocus() != nullptr,
+      IsImeComposing(), actions_mode_, DetailPanel().Visibility() == visible,
+      AiPanel().Visibility() == visible, !QueryBox().Text().empty());
+  if (step == launcher::Escape::ignore) return;
+  args.Handled(true);
+  if (args.KeyStatus().WasKeyDown) return;  // holding Esc takes only one step
+  ++navigation_epoch_;
+  switch (step) {
+    case launcher::Escape::actions: CloseActions(); break;
+    case launcher::Escape::detail: DismissDetailPanel(); break;
+    case launcher::Escape::ai: suppress_ai_ = true; DismissAiPanel(); break;
+    case launcher::Escape::clear:
+      ResetToRoot();
+      QueryBox().Focus(winrt::Microsoft::UI::Xaml::FocusState::Programmatic);
+      break;
+    case launcher::Escape::hide: HideLauncher(); break;
+    default: break;
+  }
 }
 
 void MainWindow::QueryBox_KeyDown(
@@ -2096,40 +2180,6 @@ void MainWindow::QueryBox_KeyDown(
       RunSelected();
       args.Handled(true);
       break;
-    case winrt::Windows::System::VirtualKey::Escape:
-      // Inside the action panel: back to the search rows first.
-      if (actions_mode_) {
-        CloseActions();
-        args.Handled(true);
-        break;
-      }
-      // The Esc ladder from docs/cross-platform-interaction.md: a plugin
-      // detail view dismisses before a finished AI answer, matching the
-      // macOS and Linux hosts.
-      if (DetailPanel().Visibility() ==
-          winrt::Microsoft::UI::Xaml::Visibility::Visible) {
-        DismissDetailPanel();
-        args.Handled(true);
-        break;
-      }
-      if (AiPanel().Visibility() ==
-          winrt::Microsoft::UI::Xaml::Visibility::Visible) {
-        DismissAiPanel();
-        args.Handled(true);
-        break;
-      }
-      // Alfred/Raycast convention: clear the query first, hide only when
-      // it is already empty.
-      if (QueryBox().Text().empty()) {
-        HideLauncher();
-      } else {
-        QueryBox().Text(L"");
-        SearchAsync(L"");
-        QueryBox().Focus(
-            winrt::Microsoft::UI::Xaml::FocusState::Programmatic);
-      }
-      args.Handled(true);
-      break;
     default:
       break;
   }
@@ -2184,7 +2234,7 @@ winrt::fire_and_forget MainWindow::SearchAsync(std::wstring const& query) {
         window->SetStatusError(to_wide(message));
         if (!window->startup_presented_) {
           window->startup_presented_ = true;
-          window->ShowLauncher(false);
+          window->ShowLauncher();
         }
       }
     });
@@ -2312,7 +2362,7 @@ void MainWindow::ApplyResults(std::vector<rivet_app::ResultRow> rows,
     startup_presented_ = true;
     // Login-run stays resident in the tray/hotkey, without flashing the UI.
     if (!fulcrum::windows::BackgroundLaunch()) {
-      ShowLauncher(false);  // show only after the first native rows are built
+      ShowLauncher();  // show only after the first native rows are built
     }
   }
 }
@@ -2365,11 +2415,13 @@ void MainWindow::RevealSensitiveSelection() {
   auto const dispatcher = DispatcherQueue();
   auto const weak = get_weak();
   auto api = api_;
-  std::thread([weak, api, dispatcher, row]() mutable {
+  auto const epoch = navigation_epoch_;
+  std::thread([weak, api, dispatcher, row, epoch]() mutable {
     try {
       auto const raw = api->clipboard_reveal(row.arg).get();
-      dispatcher.TryEnqueue([weak, row, raw]() mutable {
+      dispatcher.TryEnqueue([weak, row, raw, epoch]() mutable {
         if (auto window = weak.get()) {
+          if (window->navigation_epoch_ != epoch) return;
           window->ApplyReveal(row, raw);
         }
       });
@@ -2432,7 +2484,8 @@ void MainWindow::ShowActionsForSelection() {
   auto const weak = get_weak();
   auto api = api_;
 
-  std::thread([weak, api, dispatcher, row]() mutable {
+  auto const epoch = ++navigation_epoch_;
+  std::thread([weak, api, dispatcher, row, epoch]() mutable {
     try {
       auto const raw_actions = api->row_actions(row.id, row.arg).get();
       std::vector<rivet_app::ResultRow> actions;
@@ -2440,8 +2493,12 @@ void MainWindow::ShowActionsForSelection() {
       for (auto const& cells : raw_actions) {
         actions.push_back(rivet_app::ResultRow::from(cells));
       }
-      dispatcher.TryEnqueue([weak, actions = std::move(actions), row]() mutable {
+      dispatcher.TryEnqueue([weak, actions = std::move(actions), row, epoch]() mutable {
         if (auto window = weak.get()) {
+          if (epoch != window->navigation_epoch_) return;
+          ++window->search_generation_;
+          window->query_timer_.Stop();
+          window->revision_timer_.Stop();
           window->ApplyActions(std::move(actions), row);
           if (window->rows_.empty()) {
             window->SetStatusError(t("noSecondaryActions"));
@@ -2507,7 +2564,9 @@ void MainWindow::RunCommand(rivet_app::ResultRow row, std::string query) {
 
   // Side effects (app launch, plugin run) belong off the UI thread; the
   // backend Events that follow drive the actual clipboard/URL work.
-  std::thread([weak, api, dispatcher, row, query]() mutable {
+  if (row.id == "ai.run") suppress_ai_ = false;
+  auto const epoch = navigation_epoch_;
+  std::thread([weak, api, dispatcher, row, query, epoch]() mutable {
     try {
       auto fresh_row = row;
       if (!query.empty()) {
@@ -2522,7 +2581,7 @@ void MainWindow::RunCommand(rivet_app::ResultRow row, std::string query) {
       }
       auto const status = api->run_action(fresh_row.id, fresh_row.arg).get();
       auto const action_row = fresh_row;
-      dispatcher.TryEnqueue([weak, dispatcher, status, row, action_row]() mutable {
+      dispatcher.TryEnqueue([weak, dispatcher, status, row, action_row, epoch]() mutable {
         if (auto window = weak.get()) {
           if (status == "ok" || status == "launched" || status == "copied" ||
               status == "opened") {
@@ -2541,6 +2600,7 @@ void MainWindow::RunCommand(rivet_app::ResultRow row, std::string query) {
             // The result is meant to be read (update check, ...): the
             // event already wrote the status line; keep the panel open.
           } else if (status == "detail") {
+            if (epoch != window->navigation_epoch_) return;
             // FPP2 plugin detail: fetch the payload and show it in the
             // panel slot. The RPC runs off the UI thread; the result
             // paints through the dispatcher (captured below — the
@@ -2549,12 +2609,12 @@ void MainWindow::RunCommand(rivet_app::ResultRow row, std::string query) {
             auto api2 = window->api_;
             auto const row_id = action_row.id;   // rows are already UTF-8
             auto const row_arg = action_row.arg;
-            std::thread([weak, dispatcher, api2, row_id, row_arg]() mutable {
+            std::thread([weak, dispatcher, api2, row_id, row_arg, epoch]() mutable {
               try {
                 auto view = api2->plugin_detail(row_id, row_arg).get();
-                dispatcher.TryEnqueue([weak, view]() mutable {
+                dispatcher.TryEnqueue([weak, view, epoch]() mutable {
                   if (auto window = weak.get()) {
-                    window->ApplyPluginDetail(view);
+                    if (epoch == window->navigation_epoch_) window->ApplyPluginDetail(view);
                   }
                 });
               } catch (std::exception const& e) {
@@ -2726,6 +2786,10 @@ void MainWindow::ShowSettings() {
     // the tray entry and the launcher update rows (update-flow parity).
     winrt::get_self<SettingsWindow>(window)->SetUpdateOpener(
         [this] { ShowUpdateWindow(true); });
+    winrt::get_self<SettingsWindow>(window)->SetPanelPreferenceHandler(
+        [weak = get_weak()](auto const& key, auto const& value) {
+          if (auto self = weak.get()) self->ApplyPanelPreference(key, value);
+        });
     settings_window_ = window;
   }
   winrt::get_self<SettingsWindow>(settings_window_)->Attach(api_);

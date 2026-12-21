@@ -16,6 +16,7 @@
 (define-runtime-path linux-path "../linux/src/main.cpp")
 (define-runtime-path linux-header "../linux/GeneratedBackend.hpp")
 (define-runtime-path windows-path "../windows/MainWindow.xaml.cpp")
+(define-runtime-path windows-policy "../windows/LauncherPolicy.h")
 (define-runtime-path windows-header "../windows/MainWindow.xaml.h")
 (define-runtime-path macos-path
   "../macos-host/Sources/RivetHost/ContentView.swift")
@@ -93,7 +94,8 @@
 ;; --- stable launcher size (12-row result cap) ---
 (check-true (string-contains? macos "width: 680, height: 640")
             "macOS creates the launcher at its steady height")
-(check-true (string-contains? windows "constexpr int kWindowHeight = 640")
+(check-true (and (string-contains? windows "launcher::fit(")
+                 (string-contains? (file->string windows-policy) "scale(640, dpiY)"))
             "WinUI uses a steady height instead of the 240-point first paint")
 (check-true (string-contains? linux "gtk_window_set_default_size(launcher.window, 680, 640)")
             "GTK creates the launcher at its steady height")
