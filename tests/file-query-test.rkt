@@ -26,3 +26,22 @@
       (check-true (query-page-partial? (query-catalog db (compile-file-query "glob:*") #:cancel always-evt)))
       (check-true (query-page-partial? (query-catalog db (compile-file-query "glob:*") #:budget-ms 0))))
     (lambda () (delete-directory/files dir))))
+
+(test-case "scoped searches seek past an unrelated drive and exclusions win"
+  (define dir (make-temporary-file "query-drives-~a" 'directory))
+  (define db (build-path dir "index.sqlite"))
+  (dynamic-wind void
+    (lambda ()
+      (file-index-upsert-hits! db
+        (append (for/list ([i (in-range 4100)]) (cons "x.c" (format "C:/other/~a/x.c" i)))
+                '(("main.c" . "Z:/源 码/main.c") ("test.c" . "Z:/源 码/out/test.c")
+                  ("unit.c" . "//server/share/unit.c"))))
+      (define (names q)
+        (map car (query-page-hits (query-catalog db (compile-file-query q) #:budget-ms 2000))))
+      (check-equal? (names "in:\"z:/源 码\" ext:c exclude:\"Z:/源 码/OUT\"") '("main.c"))
+      (check-equal? (names "in://SERVER/SHARE ext:c") '("unit.c"))
+      (check-false (matches "in:/src exclude:/src/out" "x.c" "/src/out/x.c"))
+      (check-true (matches "in:/src exclude:/src/out" "x.c" "/src/output/x.c"))
+      (for ([q '("in:relative" "in:D:work" "in:/work/../other" "exclude://server ext:c")])
+        (check-exn exn:fail:user? (lambda () (compile-file-query q)))))
+    (lambda () (delete-directory/files dir))))
