@@ -410,7 +410,7 @@
      (check-equal? (list-ref (car (engine-row-actions engine "web.open" "https://x")) 0)
                    "copy")
      ;; Unknown ids offer nothing.
-     (check-equal? (engine-row-actions engine "sys.run" "Lock") '())
+     (check-equal? (engine-row-actions engine "sys.run" "__unknown_system_command__") '())
 
      ;; The pin route actually toggles; delete removes.
      (define outcome (engine-run engine "clip.pin" cid))
