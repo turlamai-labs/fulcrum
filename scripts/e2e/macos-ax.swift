@@ -161,10 +161,15 @@ do {
     try checkHome("Left Half", "Right Half")
     try favoriteAction("Move later", second: true)
     try checkHome("Right Half", "Left Half")
+    // Moving retains selection on Left Half. Removing it falls back to
+    // the first remaining favorite. Verify both edits without retyping.
     for title in favorites {
-        try replaceText(query, with: title.lowercased(), pid: pid)
-        _ = try waitFor(title) { contains(window, fragment: title) ? true : nil }
         try favoriteAction("Unpin from home")
+        _ = try waitFor("removed " + title + " from home") {
+            !contains(window, fragment: title) &&
+                (title == "Left Half" ? contains(window, fragment: "Right Half")
+                                      : contains(window, fragment: "Settings")) ? true : nil
+        }
     }
     try replaceText(query, with: "12*12", pid: pid)
     _ = try waitFor("calculator after favorites") { contains(window, fragment: "144") ? true : nil }
