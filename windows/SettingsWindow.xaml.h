@@ -137,6 +137,9 @@ struct SettingsWindow : SettingsWindowT<SettingsWindow> {
                               Microsoft::UI::Xaml::RoutedEventArgs const&);
   void WorkflowAdd_Click(winrt::Windows::Foundation::IInspectable const&,
                          Microsoft::UI::Xaml::RoutedEventArgs const&);
+  void WorkflowCancelEdit_Click(winrt::Windows::Foundation::IInspectable const&,
+                                Microsoft::UI::Xaml::RoutedEventArgs const&);
+  void ResetWorkflowEdit();
   void WorkflowDry_Click(winrt::Windows::Foundation::IInspectable const&,
                          Microsoft::UI::Xaml::RoutedEventArgs const&);
   void WorkflowRun_Click(winrt::Windows::Foundation::IInspectable const&,
@@ -306,6 +309,8 @@ struct SettingsWindow : SettingsWindowT<SettingsWindow> {
   int workflow_step_page_{1};
   int workflow_trace_page_{1};
   bool workflow_copy_safe_{false};
+  int workflow_edit_index_{0};
+  bool workflow_mutation_busy_{false};
 };
 
 }  // namespace winrt::RivetHost::implementation
