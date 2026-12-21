@@ -170,7 +170,13 @@
                       [(null? rest) p]
                       [else
                        (define child (build-path parent (car rest)))
-                       (and (not (ignored-directory? child))
+                       ;; The full drive walk skips Users. Explicit projects below
+                       ;; a user profile are eligible, but never Users itself.
+                       (define profile-parent?
+                         (and (pair? (cdr rest))
+                              (drive-root-child? (path->string child))
+                              (string-ci=? (path->string (car rest)) "Users")))
+                       (and (or profile-parent? (not (ignored-directory? child)))
                             (not (link-exists? child))
                             (loop child (cdr rest)))])))))))
   (define entries (filter non-empty-string? (map string-trim (string-split text ";"))))
