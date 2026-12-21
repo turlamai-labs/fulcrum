@@ -89,6 +89,12 @@ is detail.
 
 ## What you can do
 
+### Pin to home
+
+Open Actions with ⌘K on macOS or Ctrl+K on Windows and Linux. Choose **Pin to home** for an app, system or window command, static quicklink, or plugin command with no arguments. Clear the query to see your favorites first. Open Actions on a favorite to move it earlier or later, or unpin it. Restore a missing target by reinstalling or enabling it.
+
+Pins stay on this device. Recents learn from usage, aliases provide search keywords, and global shortcuts invoke commands outside the launcher. Clipboard pins remain in clipboard history.
+
 ### Launch apps
 
 Type any part of an app's name — `firefox`, `term`, `calc`. Fulcrum

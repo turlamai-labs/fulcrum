@@ -75,7 +75,7 @@
 
 (struct engine
   (apps-index apps-prepared clipboard snippets quicklinks bindings plugins syscmds recents-path recents recents-lock max-results file-index-path file-catalog-roots file-catalog-worker file-catalog-lock file-catalog-nudge file-catalog-live catalog-arm-thread catalog-arm-stop workflows
-   file-search-os file-platform-search file-platform prefs hidden-apps)
+   file-search-os file-platform-search file-platform prefs hidden-apps favorites-path favorites)
   #:mutable)
 
 ;; Preferences (#241). The engine holds no settings manager — the backend
@@ -1265,6 +1265,104 @@
 (define (action-row id title badge arg)
   (result id title "" "Action" arg "" "" badge "" 200))
 
+;; Local favorites hold stable identities only. Resolve names and destinations
+;; afresh so edits, removals and disabled providers cannot leave runnable URLs
+;; or stale application commands behind.
+(define (favorites-path) (build-path (data-dir) "favorites.json"))
+
+(define (load-favorites)
+  (define raw (read-json-file (favorites-path) '()))
+  (if (list? raw)
+      (remove-duplicates
+       (filter (lambda (s) (and (string? s) (regexp-match? #px"^(app|sys|win|link|plugin):.+" s)))
+               raw))
+      '()))
+
+(define (favorite-key e id arg)
+  (cond
+    [(string=? id "favorite.missing") arg]
+    [(string=? id "app.launch") (string-append "app:" arg)]
+    [(string=? id "sys.run") (string-append "sys:" arg)]
+    [(string-prefix? id "win.") (string-append "win:" id)]
+    [(and (string-prefix? id "plugin:") (string=? arg "")) id]
+    [(and (string=? id "link.open") (engine-quicklinks e))
+     (for/first ([link (in-list (link-list (engine-quicklinks e)))]
+                 #:when (equal? arg (quicklink-url link)))
+       (string-append "link:" (quicklink-id link)))]
+    [else #f]))
+
+(define (favorite-target e key)
+  (define (after prefix) (substring key (string-length prefix)))
+  (define (row id name description kind arg icon)
+    (result id name description kind arg icon "" "Pinned" name 0))
+  (cond
+    [(string-prefix? key "app:")
+     (define app (hash-ref (engine-apps-index e) (after "app:") #f))
+     (and app (not (member (application-name app) (engine-hidden-app-names e) string-ci=?))
+          (row "app.launch" (application-name app) (application-path app)
+               "Application" (application-id app) (application-icon app)))]
+    [(string-prefix? key "sys:")
+     (define name (after "sys:"))
+     (and (engine-pref-boolean e 'system-enabled #t)
+          (for/or ([cmd (in-list (engine-syscmds e))])
+            (equal? (system-command-name cmd) name))
+          (row "sys.run" name "System command" "System" name "system"))]
+    [(string-prefix? key "win:")
+     (define entry (assoc (after "win:") window-commands))
+     (and entry (engine-pref-boolean e 'window-enabled #t)
+          (row (car entry) (cadr entry) "Tile the frontmost window" "Window" "" "window"))]
+    [(and (string-prefix? key "link:") (engine-quicklinks e))
+     (for/first ([link (in-list (link-list (engine-quicklinks e)))]
+                 #:when (and (equal? (quicklink-id link) (after "link:"))
+                             (not (string-contains? (quicklink-url link) "{query}"))))
+       (row "link.open" (quicklink-name link) (quicklink-url link) "Quicklink"
+            (quicklink-url link) "link"))]
+    [(and (string-prefix? key "plugin:") (engine-plugins e))
+     (for*/first ([p (in-list (plugin-manager-plugins (engine-plugins e)))]
+                  [cmd (in-list (plugin-commands p))]
+                  #:when (equal? key (string-append "plugin:" (plugin-id p) ":" (plugin-command-id cmd))))
+       (row key (plugin-command-name cmd) (plugin-id p) "Plugin" "" "plugin"))]
+    [else #f]))
+
+(define (favorite-actions e id arg)
+  (define key (favorite-key e id arg))
+  (define pins (engine-favorites e))
+  (define pos (and key (index-of pins key)))
+  (cond
+    [pos
+     (append (list (action-row "favorite.remove" "Unpin from home" "Unpin" key))
+             (if (positive? pos) (list (action-row "favorite.up" "Move earlier" "↑" key)) '())
+             (if (< (add1 pos) (length pins))
+                 (list (action-row "favorite.down" "Move later" "↓" key)) '()))]
+    [(and key (favorite-target e key) (< (length pins) (engine-max-results e)))
+     (list (action-row "favorite.add" "Pin to home" "Pin" key))]
+    [else '()]))
+
+(define (change-favorite! e id key)
+  (call-with-semaphore
+   (engine-recents-lock e)
+   (lambda ()
+     (define pins (engine-favorites e))
+     (define pos (index-of pins key))
+     (define next
+       (cond
+         [(and (equal? id "favorite.add") (not pos)
+               (< (length pins) (engine-max-results e)) (favorite-target e key))
+          (append pins (list key))]
+         [(and pos (equal? id "favorite.remove")) (remove key pins)]
+         [(and pos (member id '("favorite.up" "favorite.down")))
+          (define target (+ pos (if (equal? id "favorite.up") -1 1)))
+          (and (<= 0 target (sub1 (length pins)))
+               (list-set (list-set pins pos (list-ref pins target)) target key))]
+         [else #f]))
+     (cond
+       [next
+        (with-handlers ([exn:fail? (lambda (_) (cons "Could not save favorites" '()))])
+          (write-json-atomic! (engine-favorites-path e) next #:private? #t)
+          (set-engine-favorites! e next)
+          (cons "ok" (list (cons 'notify "Home favorites updated"))))]
+       [else (cons "Favorite unavailable or unchanged" '())]))))
+
 (define (clipboard-pin-label engine id)
   (define item (clipboard-item-ref (engine-clipboard engine) id))
   (if (and item (clipboard-item-pinned? item)) "Unpin" "Pin"))
@@ -1324,7 +1422,8 @@
                      "Run"
                      arg))]
       [else '()]))
-  (map result->row actions))
+  (append (map result->row actions)
+          (map result->row (favorite-actions engine id arg))))
 
 ;; ---- engine -------------------------------------------------------------
 
@@ -1388,7 +1487,7 @@
           file-platform-search
           (box #f)
           pref-thunk
-          hidden-apps-thunk))
+          hidden-apps-thunk (favorites-path) (load-favorites)))
 
 (define (engine-rebuild-index! engine)
   (define apps (discover-applications))
@@ -1705,11 +1804,15 @@
   (-> engine? string? (listof (listof string?)))
   (define q (string-trim (or query "")))
   (define candidates (all-provider-results engine q))
+  (define pins (engine-favorites engine))
   (define scored
     (for/list ([r (in-list candidates)]
                #:when (result? r))
       (cons (+ (or (result-priority r) 0)
-               (recents-boost engine (result-id r) (result-arg r)))
+               (recents-boost engine (result-id r) (result-arg r))
+               (if (and (pair? pins) (not (string=? q ""))
+                        (member (favorite-key engine (result-id r) (result-arg r)) pins))
+                   0.25 0))
             r)))
   (define sorted (sort scored > #:key car))
   ;; An explicit `find <text>` query names the file surface outright.
@@ -1726,9 +1829,20 @@
                           (not (string=? (result-kind (cdr pr)) "File")))
                         sorted))
         sorted))
+  (define ranked
+    (if (or (non-empty-string? q) (null? pins))
+        ordered
+        (append
+         (for/list ([key (in-list pins)])
+           (cons 0 (or (favorite-target engine key)
+                       (result "favorite.missing" "Unavailable favorite"
+                               "Reinstall or enable the target, or unpin it in Actions"
+                               "Favorite" key "star" "" "Unavailable" "" 0))))
+         (for/list ([pr (in-list ordered)]
+                    #:unless (member (favorite-key engine (result-id (cdr pr)) (result-arg (cdr pr))) pins))
+           pr))))
   (define top
-    (take ordered
-          (min (engine-max-results engine) (length ordered))))
+    (take ranked (min (engine-max-results engine) (length ranked))))
   (for/list ([r (in-list (map cdr top))])
     (define meta (row-meta engine q r))
     (if (string=? meta "")
@@ -1834,6 +1948,7 @@
       (engine-record-use! engine id arg))
     outcome)
   (cond
+    [(string-prefix? id "favorite.") (change-favorite! engine id arg)]
     [(string=? id "app.launch") (finish (app-launch! engine arg))]
     [(string=? id "calc.copy")
      (finish (cons "copied" (list (cons 'copy-to-clipboard arg))))]
