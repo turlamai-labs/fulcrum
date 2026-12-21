@@ -1,14 +1,14 @@
 #lang racket/base
 ;; Opt-in indexed file queries. No user-supplied pattern goes to a shell,
 ;; SQL expression or backtracking regexp VM.
-(require db racket/list racket/string)
+(require db racket/list racket/string "path-normalize.rkt")
 (provide advanced-query? compile-file-query query-catalog
          (struct-out file-filter) (struct-out query-page))
 
 (struct file-filter (matches? scope prefix) #:transparent)
 (struct query-page (hits partial?) #:transparent)
 (define (advanced-query? s)
-  (regexp-match? #px"^(?:glob|re|literal|ext|in|name|path|type):" s))
+  (regexp-match? #px"^(?:glob|re|literal|ext|in|name|path|type|exclude):" s))
 
 (define (invalid text) (raise-user-error 'find text))
 (define (words s)
@@ -86,19 +86,30 @@
 (define (compile-file-query raw)
   (when (> (string-length raw) 1024) (invalid "Query too long"))
   (define scope #f)
+  (define excludes '())
+  (define (directory raw)
+    (define s (normalize raw))
+    (unless (or (regexp-match? #px"^[A-Za-z]:/" s)
+                (regexp-match? #px"^//[^/]+/[^/]+" s)
+                (and (string-prefix? s "/") (not (string-prefix? s "//"))))
+      (invalid "Use an absolute directory for in: or exclude:"))
+    (when (member ".." (string-split s "/")) (invalid "Remove .. from the directory"))
+    (if (string-suffix? s "/") s (string-append s "/")))
   (define suffix #f)
   (define path? #f)
   (define prefix "")
   (define match? #f)
   (for ([w (in-list (words raw))])
     (define m (regexp-match #px"^([a-z]+):(.+)$" w))
-    (unless m (invalid "Use glob:*.c ext:c in:\"project folder\" or re:^main"))
+    (unless m (invalid "Use glob:*.c ext:c in:\"/project folder\" or re:^main"))
     (define value (caddr m))
     (define mode (cadr m))
     (cond
       [(equal? mode "in")
        (when scope (invalid "Use one scope"))
-       (set! scope (normalize value))]
+       (set! scope (directory value))]
+      [(equal? mode "exclude")
+       (set! excludes (cons (directory value) excludes))]
       [(equal? mode "ext")
        (when suffix (invalid "Use one extension"))
        (set! suffix (string-append "." (string-foldcase (string-trim value "."))))]
@@ -123,18 +134,18 @@
                         (lambda (s) (string-contains? s needle))))]
       [else (invalid "Unknown file filter")]))
   (unless (or match? scope suffix) (invalid "Add a pattern, extension or scope"))
-  (define boundary (and scope (if (string-suffix? scope "/") scope (string-append scope "/"))))
+  (define boundary (and scope (file-path-key (normalize-file-path scope))))
+  (define omitted (map (lambda (dir) (file-path-key (normalize-file-path dir))) excludes))
   (file-filter
    (lambda (name path)
-     (and (or (not boundary)
-              (if (regexp-match? #px"^(?:[a-zA-Z]:|//)" boundary)
-                  (string-prefix? (string-foldcase (normalize path)) (string-foldcase boundary))
-                  (string-prefix? (normalize path) boundary)))
+     (define key (and (or boundary (pair? omitted)) (file-path-key (normalize-file-path path))))
+     (and (or (not boundary) (string-prefix? key boundary))
+          (not (for/or ([dir (in-list omitted)]) (string-prefix? key dir)))
           (or (not suffix) (string-suffix? (string-foldcase name) suffix))
           (or (not match?)
               (and (< (string-length (if path? path name)) 4096)
                    (match? (string-foldcase (if path? (normalize path) name)))))))
-   boundary prefix))
+   scope prefix))
 
 (define (query-catalog path filter #:cancel [cancel never-evt] #:budget-ms [budget 80])
   (define deadline (+ (current-inexact-monotonic-milliseconds) budget))
@@ -150,20 +161,38 @@
          (define visited 0)
          (define prefix (file-filter-prefix filter))
          (define scope (file-filter-scope filter))
-         (define rows
+         (define seen (make-hash))
+         (define (full?) (or (stop?) (>= visited 4096) (>= (length hits) 8)))
+         (define (scan rows)
+           (for ([(name filename) rows] #:break (full?))
+             (set! visited (add1 visited))
+             (when ((file-filter-matches? filter) name filename)
+               (define key (file-path-key filename))
+               (unless (hash-ref seen key #f)
+                 (hash-set! seen key #t)
+                 (set! hits (cons (cons name filename) hits))))))
+         (define (scan-path start)
+           (unless (full?)
+             (scan (in-query conn "SELECT name,path FROM files WHERE path>=? AND path<? ORDER BY path LIMIT ?"
+                             start (string-append start "\U0010FFFF") (- 4096 visited) #:fetch 64))))
+         ;; Walk the requested subtree before unrelated paths can exhaust
+         ;; the budget. The catalog stores Windows paths with backslashes.
+         ;; Preserve the case-insensitive fallback for Windows spellings.
+         (when scope
+           (define native (normalize-file-path scope))
+           (scan-path native)
+           (when (regexp-match? #px"^[a-z]:" native)
+             (scan-path (string-append (string-upcase (substring native 0 1)) (substring native 1)))))
+         (when (and (not (full?)) (or (not scope) (windows-path-form? scope)))
            (cond
-             [(and scope (string-prefix? scope "/") (not (string-prefix? scope "//")))
-              (in-query conn "SELECT name,path FROM files WHERE path>=? AND path<? ORDER BY path LIMIT 4096"
-                        scope (string-append scope "\U0010FFFF") #:fetch 64)]
              [(not (string=? prefix ""))
-              (in-query conn "SELECT name,path FROM files WHERE folded_name>=? AND folded_name<? ORDER BY folded_name,path LIMIT 4096"
-                        prefix (string-append prefix "\U0010FFFF") #:fetch 64)]
-             [else
-              (in-query conn "SELECT name,path FROM files ORDER BY path LIMIT 4096" #:fetch 64)]))
-         (for ([(name filename) rows]
-               #:break (or (stop?) (>= (length hits) 8)))
-           (set! visited (add1 visited))
-           (when ((file-filter-matches? filter) name filename)
-             (set! hits (cons (cons name filename) hits))))
+              (scan (in-query conn "SELECT name,path FROM files WHERE folded_name>=? AND folded_name<? ORDER BY folded_name,path LIMIT ?"
+                              prefix (string-append prefix "\U0010FFFF") (- 4096 visited) #:fetch 64))]
+             [(and scope (regexp-match? #px"^[A-Za-z]:" scope))
+              (define drive (substring scope 0 2))
+              (scan-path (string-upcase drive))
+              (scan-path (string-downcase drive))]
+             [scope (scan-path "\\\\")]
+             [else (scan (in-query conn "SELECT name,path FROM files ORDER BY path LIMIT 4096" #:fetch 64))]))
          (query-page (reverse hits) (or (= visited 4096) (>= (length hits) 8) (and (stop?) #t))))
        (lambda () (disconnect conn)))]))
