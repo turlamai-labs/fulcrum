@@ -487,6 +487,7 @@ mx::UIElement SettingsWindow::MakeStartupRow() {
   toggle.OnContent(winrt::box_value(L""));
   toggle.OffContent(winrt::box_value(L""));
   toggle.MinWidth(0);
+  toggle.MinHeight(28);
   toggle.VerticalAlignment(mx::VerticalAlignment::Center);
   set_tag(toggle, "local-login-startup");
   mxa::AutomationProperties::SetAutomationId(toggle, L"FulcrumStartAtLogin");
@@ -518,6 +519,7 @@ mx::UIElement SettingsWindow::MakeRow(SettingRow const& row) {
     toggle.OnContent(winrt::box_value(L""));
     toggle.OffContent(winrt::box_value(L""));
     toggle.MinWidth(0);
+    toggle.MinHeight(28);
     toggle.IsOn(row.value == "on");
     toggle.Toggled({this, &SettingsWindow::Toggle_Toggled});
     control = toggle;
@@ -1466,6 +1468,7 @@ void SettingsWindow::ShowNamedList(std::string const& kind, mxc::StackPanel cons
       toggle.OnContent(winrt::box_value(L""));
       toggle.OffContent(winrt::box_value(L""));
       toggle.MinWidth(0);
+      toggle.MinHeight(28);
       toggle.IsOn(item[4] == "on");
       mxa::AutomationProperties::SetName(toggle, to_wide(name));
       toggle.Toggled([weak = get_weak(), kind, id, name, path](wf::IInspectable const& sender,
@@ -1864,6 +1867,7 @@ void SettingsWindow::ShowPlugins(mxc::StackPanel const& rows, Rows plugins) {
     toggle.OnContent(winrt::box_value(L""));
     toggle.OffContent(winrt::box_value(L""));
     toggle.MinWidth(0);
+    toggle.MinHeight(28);
     auto const disabled = split(values_.count("plugins-disabled") ? values_["plugins-disabled"] : "", ',');
     bool off = false;
     for (auto const& id : disabled) off = off || id == item[0];

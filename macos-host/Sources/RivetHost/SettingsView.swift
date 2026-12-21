@@ -854,9 +854,13 @@ private struct ExportSheet: View {
         VStack(alignment: .leading, spacing: 10) {
             Text(i18n.t("settings.sync.export")).font(.headline)
             Toggle(i18n.t("settings.transfer.appearance"), isOn: $appearance)
+                .frame(minHeight: 28)
             Toggle(i18n.t("settings.transfer.features"), isOn: $features)
+                .frame(minHeight: 28)
             Toggle(i18n.t("settings.transfer.commands"), isOn: $commands)
+                .frame(minHeight: 28)
             Toggle(i18n.t("settings.transfer.content"), isOn: $content)
+                .frame(minHeight: 28)
             Text(i18n.t("settings.sync.transfer-help"))
                 .font(.system(size: 11)).foregroundStyle(.secondary)
             HStack {
@@ -1166,6 +1170,7 @@ struct SettingsView: View {
             Toggle(t("settings.start-at-login"), isOn: Binding(
                 get: { model.startAtLogin },
                 set: { model.setStartAtLogin($0) }))
+                .frame(minHeight: 28)
                 .accessibilityIdentifier("settings-start-at-login")
             Text(t("settings.start-at-login-local"))
                 .font(.system(size: 11)).foregroundStyle(.secondary)
@@ -1187,7 +1192,7 @@ struct SettingsView: View {
         Group {
             switch row.control {
             case "toggle":
-                Toggle(isOn: model.toggle(row.key)) { Text(title) }
+                Toggle(isOn: model.toggle(row.key)) { Text(title).frame(minHeight: 28) }
             case "select":
                 Picker(title, selection: choiceBinding(row)) {
                     // The empty option is the "Off" provider; its key
@@ -1340,7 +1345,7 @@ struct SettingsView: View {
                             _ = await model.saveNamedList(kind: kind, id: id, name: name,
                                                           path: path, enabled: on ? "on" : "off")
                         }
-                    })) { Text(name) }
+                    })) { Text(name).frame(minHeight: 28) }
             } else {
                 HStack(spacing: 8) {
                     VStack(alignment: .leading, spacing: 1) {
@@ -1393,6 +1398,7 @@ struct SettingsView: View {
                                      + (item[2].isEmpty ? "" : " · \(item[2])"))
                                     .font(.system(size: 11)).foregroundStyle(.secondary)
                             }
+                            .frame(minHeight: 28)
                         }
                     }
                 }
