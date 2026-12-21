@@ -20,6 +20,7 @@
 #include <winrt/Windows.Storage.Pickers.h>
 #include <winrt/Windows.UI.Text.h>
 #include <winrt/Microsoft.UI.Xaml.Automation.h>
+#include <winrt/Microsoft.UI.Xaml.Automation.Peers.h>
 #include <winrt/Microsoft.UI.Windowing.h>
 
 namespace winrt::RivetHost::implementation {
@@ -307,6 +308,27 @@ mxc::TextBlock make_hint(std::wstring const& text) {
   return hint;
 }
 
+// Icons are presentation only. Page order and labels still come from settings-ui.
+mxc::Symbol sidebar_symbol(std::string const& id) {
+  using S = mxc::Symbol;
+  if (id == "general") return S::Setting;
+  if (id == "files") return S::Folder;
+  if (id == "apps") return S::AllApps;
+  if (id == "commands") return S::Keyboard;
+  if (id == "clipboard") return S::Paste;
+  if (id == "snippets") return S::Document;
+  if (id == "quicklinks") return S::Link;
+  if (id == "extensions") return S::Library;
+  if (id == "workflows") return S::List;
+  if (id == "windows") return S::TwoPage;
+  if (id == "calculator") return S::Calculator;
+  if (id == "symbols") return S::Emoji;
+  if (id == "system") return S::Admin;
+  if (id == "ai") return S::Message;
+  if (id == "privacy") return S::Permissions;
+  if (id == "sync") return S::Sync;
+  return S::Page;
+}
 }  // namespace
 
 SettingsWindow::SettingsWindow() {
@@ -320,7 +342,7 @@ SettingsWindow::SettingsWindow() {
       appWindow.Resize(winrt::Windows::Graphics::SizeInt32{760, 640});
     }
     // AppWindow sizes are physical pixels; the first activation knows the
-    // monitor's scale and resizes to 760x640 effective (clamped to the work
+    // monitor's scale and resizes to the prototype bounds (clamped to the work
     // area), so a scaled display does not squeeze the rows.
     Activated({this, &SettingsWindow::First_Activated});
     // Keep current-main's Rivet-owned icon fix: passing an EXE path to
@@ -335,9 +357,8 @@ void SettingsWindow::First_Activated(wf::IInspectable const&, mx::WindowActivate
   if (sized_) return;
   sized_ = true;
   try {
-    // Fifteen grouped destinations and a description line per page need more
-    // room than the old six-item form; the three hosts keep one size. The
-    // window's own DPI (the content's XamlRoot is still unset this early).
+    // Use the window DPI before the content has a XamlRoot. Center the
+    // larger settings layout so the bottom controls remain reachable.
     auto const dpi = ::GetDpiForWindow(rivet::system::NativeWindowHandle(*this));
     auto const scale = dpi == 0 ? 1.0 : static_cast<double>(dpi) / 96.0;
     auto appWindow = this->AppWindow();
@@ -346,8 +367,12 @@ void SettingsWindow::First_Activated(wf::IInspectable const&, mx::WindowActivate
     auto const fit = [&](double wanted, int available) {
       return std::max(320, std::min(static_cast<int>(wanted), available));
     };
-    appWindow.Resize(winrt::Windows::Graphics::SizeInt32{
-        fit(760 * scale, work.Width), fit(640 * scale, work.Height)});
+    auto width = fit(1080 * scale, work.Width);
+    auto height = fit(840 * scale, work.Height);
+    SettingsNavigation().OpenPaneLength(width / scale < 960 ? 208 : 240);
+    appWindow.MoveAndResize(winrt::Windows::Graphics::RectInt32{
+        work.X + (work.Width - width) / 2, work.Y + (work.Height - height) / 2,
+        width, height});
   } catch (...) {
     // Sizing is cosmetic; the window stays usable at its default size.
   }
@@ -403,11 +428,24 @@ void SettingsWindow::SetSchema(Rows rows) {
     if (page.group != group) {
       group = page.group;
       mxc::NavigationViewItemHeader header;
-      header.Content(winrt::box_value(T("settings.group." + group)));
+      mxc::TextBlock caption;
+      caption.Style(Content().as<mx::FrameworkElement>().Resources()
+                        .Lookup(winrt::box_value(L"SidebarGroupCaption")).as<mx::Style>());
+      caption.Text(T("settings.group." + group));
+      mxa::AutomationProperties::SetName(caption, caption.Text());
+      header.Content(caption);
+      header.Margin(mx::Thickness{0, items.Size() ? 12.0 : 0.0, 0, 2});
+      mxa::AutomationProperties::SetName(header, caption.Text());
+      // WinUI's default header style can hide the whole subtree from UIA.
+      mxa::AutomationProperties::SetAccessibilityView(header, mxa::Peers::AccessibilityView::Content);
+      mxa::AutomationProperties::SetAccessibilityView(caption, mxa::Peers::AccessibilityView::Raw);
+      mxa::AutomationProperties::SetAutomationId(header, to_wide("settings-group-" + group));
       set_tag(header, group);
       items.Append(header);
     }
     mxc::NavigationViewItem item;
+    item.Icon(mxc::SymbolIcon(sidebar_symbol(page.id)));
+    item.FontSize(14);
     item.Content(winrt::box_value(T("settings.nav." + page.id)));
     set_tag(item, page.id);
     mxa::AutomationProperties::SetAutomationId(item, to_wide("settings-sidebar-" + page.id));
@@ -829,13 +867,16 @@ void SettingsWindow::ApplyLocalization(std::string const& language) {
   for (auto const& entry : SettingsNavigation().MenuItems()) {
     auto const key = tag_key(entry);
     if (auto header = entry.try_as<mxc::NavigationViewItemHeader>()) {
-      header.Content(winrt::box_value(T("settings.group." + key)));
+      auto caption = header.Content().as<mxc::TextBlock>();
+      caption.Text(T("settings.group." + key));
+      mxa::AutomationProperties::SetName(caption, caption.Text());
+      mxa::AutomationProperties::SetName(header, caption.Text());
     } else if (auto item = entry.try_as<mxc::NavigationViewItem>()) {
       item.Content(winrt::box_value(T("settings.nav." + key)));
     }
   }
   // Sidebar chrome.
-  SettingsSearch().Header(winrt::box_value(tr("settings.search.label")));
+  mxa::AutomationProperties::SetName(SettingsSearch(), tr("settings.search.label"));
   SettingsSearch().PlaceholderText(tr("settings.search.label"));
   SearchTitle().Text(tr("settings.search.label"));
   // Commands.
