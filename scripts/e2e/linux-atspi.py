@@ -122,6 +122,37 @@ def main():
         raise AssertionError(f"{exc}, focused={focused(query)}, received={text(query)!r}") from exc
     wait_for("calculator result 144 from embedded backend", lambda: contains(window, "144"))
     (args.output / "accessibility.json").write_text(json.dumps(snapshot(application), ensure_ascii=False, indent=2), encoding="utf-8")
+    def keys(*values):
+        subprocess.run(["xdotool", "key", "--clearmodifiers", *values],
+                       check=True, env=keyboard_env)
+    def replace_query(value):
+        keys("ctrl+a", "BackSpace")
+        if value:
+            subprocess.run(["xdotool", "type", "--clearmodifiers", "--delay", "25", value],
+                           check=True, env=keyboard_env)
+        wait_for("query " + value, lambda: text(query) == value)
+    def home_action(label, second=False):
+        keys("ctrl+k")
+        wait_for(label, lambda: contains(window, label))
+        if second:
+            keys("Down")
+        keys("Return")
+        wait_for("close actions", lambda: not contains(window, label))
+    def home_order(first, second):
+        names = "\n".join((n.name or "") + text(n) for n in walk(window))
+        return 0 <= names.find(first) < names.find(second)
+    for title in ("Left Half", "Right Half"):
+        replace_query(title.lower())
+        wait_for(title, lambda: contains(window, title))
+        home_action("Pin to home")
+    replace_query("")
+    wait_for("pinned home order", lambda: home_order("Left Half", "Right Half"))
+    home_action("Move later", True)
+    wait_for("reordered without typing", lambda: home_order("Right Half", "Left Half"))
+    for title in ("Left Half", "Right Half"):
+        replace_query(title.lower())
+        wait_for(title, lambda: contains(window, title))
+        home_action("Unpin from home")
     # Exercise cross-platform file search with a localized path in the
     # isolated home. Only enter ASCII, leaving Unicode matching to the result.
     subprocess.run(["xdotool", "key", "--clearmodifiers", "ctrl+a"],

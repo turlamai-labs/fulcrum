@@ -125,6 +125,50 @@ do {
     }
     _ = try waitFor("calculator result 144 from embedded backend") { contains(window, fragment: "144") ? true : nil }
 
+    func favoriteKey(_ code: CGKeyCode, flags: CGEventFlags = []) throws {
+        for pressed in [true, false] {
+            guard let event = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: pressed)
+                else { throw DriverError.failure("favorite keyboard event") }
+            event.flags = flags
+            event.postToPid(pid)
+        }
+    }
+    func favoriteAction(_ label: String, second: Bool = false) throws {
+        try favoriteKey(40, flags: .maskCommand)
+        _ = try waitFor(label) { contains(window, fragment: label) ? true : nil }
+        if second { try favoriteKey(125) }
+        try pressReturn(pid: pid)
+        _ = try waitFor("close favorites") { !contains(window, fragment: label) ? true : nil }
+    }
+    func checkHome(_ first: String, _ second: String) throws {
+        _ = try waitFor("home order " + first) { () -> Bool? in
+            let labels = walk(window).map { node in
+                [kAXTitleAttribute, kAXValueAttribute, kAXDescriptionAttribute]
+                    .map { stringAttribute(node, $0) }.joined(separator: " ")
+            }
+            guard let a = labels.firstIndex(where: { $0.contains(first) }),
+                  let b = labels.firstIndex(where: { $0.contains(second) }) else { return nil }
+            return a < b ? true : nil
+        }
+    }
+    let favorites = ["Left Half", "Right Half"]
+    for title in favorites {
+        try replaceText(query, with: title.lowercased(), pid: pid)
+        _ = try waitFor(title) { contains(window, fragment: title) ? true : nil }
+        try favoriteAction("Pin to home")
+    }
+    try replaceText(query, with: "", pid: pid)
+    try checkHome("Left Half", "Right Half")
+    try favoriteAction("Move later", second: true)
+    try checkHome("Right Half", "Left Half")
+    for title in favorites {
+        try replaceText(query, with: title.lowercased(), pid: pid)
+        _ = try waitFor(title) { contains(window, fragment: title) ? true : nil }
+        try favoriteAction("Unpin from home")
+    }
+    try replaceText(query, with: "12*12", pid: pid)
+    _ = try waitFor("calculator after favorites") { contains(window, fragment: "144") ? true : nil }
+
     // Exercise the real AppKit update NSWindow and SwiftUI Close button.
     // An acceptance-only control simulates a completed signed-feed check:
     // no live GitHub request or private signing key is involved. We explicitly
