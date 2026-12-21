@@ -265,7 +265,12 @@ try {
         $query.SetFocus()
         Invoke-FavoriteAction 'Unpin from home' $false
         [void](Wait-Until "removed $title" {
-            -not (Find-ByNameFragment (Find-ById $window 'ResultsList') $title)
+            # The ListView can briefly be empty while restoring search rows.
+            # Establish a positive home marker before asserting absence.
+            $list = Find-ById $window 'ResultsList'
+            $remaining = if ($title -eq 'Left Half') { 'Right Half' } else { 'Settings' }
+            (Find-ByNameFragment $list $remaining) -and
+                -not (Find-ByNameFragment $list $title)
         })
     }
     Set-FavoriteQuery '12*12'
