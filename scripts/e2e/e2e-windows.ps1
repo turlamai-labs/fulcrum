@@ -227,6 +227,55 @@ try {
         throw "$($_.Exception.Message); status=$statusText"
     }
 
+    # Exercise real Ctrl+K actions without executing the window commands.
+    function Set-FavoriteQuery([string]$value) {
+        $query.SetFocus()
+        [System.Windows.Forms.SendKeys]::SendWait('^a')
+        if ($value) { [System.Windows.Forms.SendKeys]::SendWait($value) }
+        else { [System.Windows.Forms.SendKeys]::SendWait('{BACKSPACE}') }
+    }
+    function Invoke-FavoriteAction([string]$label, [bool]$second) {
+        [System.Windows.Forms.SendKeys]::SendWait('^k')
+        [void](Wait-Until $label { Find-ByNameFragment (Find-ById $window 'ResultsList') $label })
+        if ($second) { [System.Windows.Forms.SendKeys]::SendWait('{DOWN}') }
+        [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
+        [void](Wait-Until 'closed home actions' { -not (Find-ById $window 'ActionsBack') })
+    }
+    function Wait-HomeOrder([string]$first, [string]$second) {
+        [void](Wait-Until "home order $first before $second" {
+            $list = Find-ById $window 'ResultsList'
+            $a = Find-ByNameFragment $list $first
+            $b = Find-ByNameFragment $list $second
+            $a -and $b -and ($a.Current.BoundingRectangle.Top -lt $b.Current.BoundingRectangle.Top)
+        })
+    }
+    foreach ($title in 'Left Half','Right Half') {
+        Set-FavoriteQuery $title
+        [void](Wait-Until $title { Find-ByNameFragment (Find-ById $window 'ResultsList') $title })
+        Invoke-FavoriteAction 'Pin to home' $false
+    }
+    Set-FavoriteQuery ''
+    Wait-HomeOrder 'Left Half' 'Right Half'
+    Select-FileResult (Find-ById $window 'ResultsList') 'Left Half'
+    $query.SetFocus()
+    Invoke-FavoriteAction 'Move later' $true
+    Wait-HomeOrder 'Right Half' 'Left Half'
+    foreach ($title in 'Left Half','Right Half') {
+        Select-FileResult (Find-ById $window 'ResultsList') $title
+        $query.SetFocus()
+        Invoke-FavoriteAction 'Unpin from home' $false
+        [void](Wait-Until "removed $title" {
+            # The ListView can briefly be empty while restoring search rows.
+            # Establish a positive home marker before asserting absence.
+            $list = Find-ById $window 'ResultsList'
+            $remaining = if ($title -eq 'Left Half') { 'Right Half' } else { 'Settings' }
+            (Find-ByNameFragment $list $remaining) -and
+                -not (Find-ByNameFragment $list $title)
+        })
+    }
+    Set-FavoriteQuery '12*12'
+    [void](Wait-Until 'calculator after favorites' { Find-ByNameFragment $window '144' })
+
     # Enable production deactivation for this scenario only. Other probes
     # deliberately switch focus between automation tools and the launcher.
     $panel = [IntPtr]::new([int64]$window.Current.NativeWindowHandle)

@@ -2589,6 +2589,9 @@ void MainWindow::RunCommand(rivet_app::ResultRow row, std::string query) {
               // A mutating action (pin, delete, copy) keeps the launcher
               // open, back on the search rows.
               window->CloseActions();
+              if (action_row.id.rfind("favorite.", 0) == 0) {
+                window->SearchAsync(std::wstring(window->QueryBox().Text()));
+              }
             } else {
               window->HideLauncher();
             }

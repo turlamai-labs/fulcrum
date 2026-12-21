@@ -988,15 +988,20 @@ final class LauncherModel: ObservableObject {
     func openActionsForSelection() {
         guard !showingActions, let api,
               let row = rows.first(where: { $0.rowId == selection }) else { return }
+        let parentQuery = query
         Task { [weak self] in
             do {
                 let actions = try await api.rowActions(id: row.id, arg: row.arg)
                 await MainActor.run { [weak self] in
-                    guard let self else { return }
+                    guard let self, !self.showingActions,
+                          self.query == parentQuery, self.selection == row.rowId else { return }
                     if actions.isEmpty {
                         self.status = self.t("noSecondaryActions")
                         return
                     }
+                    // A delayed search must not replace this menu after it opens.
+                    self.searchGeneration += 1
+                    self.searchTask?.cancel()
                     self.rows = actions
                     self.selection = actions.first?.rowId
                     self.showingActions = true

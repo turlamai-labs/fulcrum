@@ -2057,7 +2057,11 @@ struct Launcher {
           if (Launcher::instance().actions_mode) {
             // A mutating action (pin, delete, copy) keeps the launcher
             // open, back on the search rows.
-            Launcher::instance().close_actions();
+            auto& launcher = Launcher::instance();
+            launcher.close_actions();
+            if (job->action_id.rfind("favorite.", 0) == 0) {
+              launcher.run_search(gtk_editable_get_text(GTK_EDITABLE(launcher.search)), {}, true);
+            }
           } else {
             Launcher::instance().hide();
           }
