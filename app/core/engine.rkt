@@ -34,6 +34,7 @@
          "convert.rkt"
          "emoji.rkt"
          "file-catalog.rkt"
+         "file-query.rkt"
          "linux-catalog.rkt"
          "files.rkt"
          "fs-watch.rkt"
@@ -1015,6 +1016,29 @@
    "find file search pending"
    85))
 
+(define (advanced-file-results engine text)
+  (define (notice title hint)
+    (result "noop" title hint "File" "" "doc" "" "Filter" "" 85))
+  (with-handlers ([exn:fail:user?
+                   (lambda (e) (list (notice (exn-message e) "Try find glob:*.c or find re:^main")))]
+                  [exn:fail?
+                   (lambda (_) (list (notice "File index unavailable" "Type file index to check progress")))])
+    (define filter (compile-file-query text))
+    (engine-start-file-catalog! engine)
+    (define page (query-catalog (engine-file-index-path engine) filter))
+    (define files
+      (for/list ([hit (in-list (query-page-hits page))])
+        (result "file.open" (car hit) (cdr hit) "File" (cdr hit) "doc" ""
+                (if (query-page-partial? page) "Partial" "") (car hit) 85)))
+    (cond
+      [(pair? files) files]
+      [(memq (file-catalog-status-state (engine-file-catalog-status engine)) '(starting scanning))
+       (list (file-index-status-row engine))]
+      [(query-page-partial? page)
+       (list (notice "Only part of the index was searched"
+                     "Narrow the scope with in: or add a filename prefix"))]
+      [else (list (notice "No indexed files match" "Change the pattern or check file index"))])))
+
 ;; `find <query>` claims file search. All three platforms have a real
 ;; provider (files.rkt); the honest row below appears only when the
 ;; platform's search tool is missing entirely, naming what would restore it.
@@ -1031,6 +1055,8 @@
       [(member lowered file-index-status-queries)
        (list (file-index-status-row engine))]
       [(not (string-prefix? lowered find-file-prefix)) '()]
+      [(advanced-query? (string-trim (substring query (string-length find-file-prefix))))
+       (advanced-file-results engine (string-trim (substring query (string-length find-file-prefix))))]
       [else
        (let ([text (string-trim (substring query (string-length find-file-prefix)))])
          (if (zero? (string-length text))

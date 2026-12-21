@@ -218,6 +218,8 @@ applied to whatever window was in front before you summoned Fulcrum.
 
 ### Find files
 
+For indexed files, try `find glob:main*.c`, `find re:^main ext:c` or `find literal:main in:"/home/me/project"`. Filters are case insensitive for filenames. Use one expression of up to 128 characters. The regex subset excludes groups and alternation. Partial results mean a scan or result limit was reached. Narrow the filename prefix or directory. Folders are not indexed by this mode.
+
 `find invoice` searches file names using the platform index: Spotlight
 on macOS, Windows Search on Windows (with a bounded slow scan as fallback
 when the index is off), and `plocate`/`locate` on Linux. Results also seed
