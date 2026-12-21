@@ -12,6 +12,7 @@
          "../app/core/clipboard.rkt"
          "../app/core/engine.rkt"
          "../app/core/paths.rkt"
+         "../app/core/quicklinks.rkt"
          "../app/core/snippets.rkt"
          "../app/core/store.rkt")
 
@@ -383,7 +384,7 @@
      ;; App rows: reveal + copy path.
      (define app-actions
        (engine-row-actions engine "app.launch" "a1"))
-     (check-equal? (length app-actions) 2)
+     (check-equal? (length app-actions) 3)
      (check-equal? (list-ref (car app-actions) 0) "file.open")
      ;; application-path is the discovery path (the .desktop file on
      ;; Linux fixtures, the bundle on macOS) — that is what Reveal opens.
@@ -460,3 +461,42 @@
      (for ([id (in-list '("file.open" "file.reveal"))])
        (check-equal? (engine-run engine id path) (cons "delegated" '()))
        (check-true (string-prefix? (car (engine-run engine id "")) "failed"))))))
+
+(test-case "home favorites are local, ordered, recoverable and independent of history"
+  (with-fresh-data-dir
+   (lambda ()
+     (define engine (fixture-engine #:apps fixture-apps))
+     (define (act e id arg action)
+       (define row (assoc action (engine-row-actions e id arg)))
+       (check-not-false row)
+       (check-equal? (car (engine-run e (car row) (row-arg row))) "ok"))
+     (act engine "app.launch" "a1" "favorite.add")
+     (act engine "win.left" "" "favorite.add")
+     (act engine "win.left" "" "favorite.up")
+     (engine-clear-history! engine)
+     (define reloaded (fixture-engine #:apps fixture-apps))
+     (define rows (engine-search reloaded ""))
+     (check-equal? (map row-id (take rows 2)) '("win.left" "app.launch"))
+     (check-equal? (count (lambda (r) (equal? (row-arg r) "a1")) rows) 1)
+     (check-equal? (row-title (car (engine-search reloaded "Firefox"))) "Firefox")
+     (define absent (fixture-engine))
+     (define missing (assoc "favorite.missing" (engine-search absent "")))
+     (check-not-false missing)
+     (act absent "favorite.missing" (row-arg missing) "favorite.remove")
+     (check-equal? (engine-favorites (fixture-engine)) '("win:win.left"))
+     (check-false (assoc "favorite.add" (engine-row-actions absent "copy" "private payload"))))))
+
+(test-case "a pinned bookmark resolves the edited URL and does not persist its contents"
+  (with-fresh-data-dir
+   (lambda ()
+     (define e (fixture-engine))
+     (define store (make-quicklink-store))
+     (set-engine-quicklinks! e store)
+     (define link (link-save! store "Docs" "https://example.org/old"))
+     (define action (assoc "favorite.add" (engine-row-actions e "link.open" (quicklink-url link))))
+     (check-equal? (car (engine-run e "favorite.add" (row-arg action))) "ok")
+     (check-false (string-contains? (file->string (engine-favorites-path e)) "example.org"))
+     (link-save! store "New docs" "https://example.org/new" "" (quicklink-id link))
+     (check-equal? (row-arg (car (engine-search e ""))) "https://example.org/new")
+     (link-delete! store (quicklink-id link))
+     (check-equal? (row-id (car (engine-search e ""))) "favorite.missing"))))

@@ -338,10 +338,18 @@
         [("update" "updates") (append ur sr ai-rows* pc ab)]
         [("settings") (append sr ai-rows* pc ur ab)]
         [else (append sr ai-rows* pc ur ab)])))
-  (append settings-entry
+  ;; Home favorites are already resolved and ordered by the engine.
+  ;; Only move its leading pinned block ahead of the Settings shortcuts.
+  (define-values (favorites rest)
+    (splitf-at filtered
+               (lambda (row)
+                 (and (pair? settings-entry)
+                      (or (equal? (car row) "favorite.missing")
+                          (equal? (list-ref row 7) "Pinned"))))))
+  (append favorites settings-entry
     (if (member (string-trim (string-downcase query)) backend-surface-words)
-      (append backend-rows filtered)
-      (append filtered backend-rows))))
+      (append backend-rows rest)
+      (append rest backend-rows))))
 
 ;; ---- settings-as-rows ----------------------------------------------------
 ;;
