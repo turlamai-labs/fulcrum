@@ -5,7 +5,7 @@
 
     <!-- No content background: the DesktopAcrylicBackdrop set on the window
          is the surface (frosted glass, matching the macOS panel). -->
-    <Grid RowSpacing="0">
+    <Grid RowSpacing="0" PreviewKeyDown="Panel_PreviewKeyDown">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />

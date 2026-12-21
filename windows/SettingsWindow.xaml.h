@@ -75,6 +75,10 @@ struct SettingsWindow : SettingsWindowT<SettingsWindow> {
   // surface the tray entry and the launcher update rows open (update-flow
   // parity, design/DESIGN.md). MainWindow owns that window and the install
   // handoff; this window only asks for it to be shown.
+  using PanelPreferenceHandler = std::function<void(std::string const&, std::string const&)>;
+  void SetPanelPreferenceHandler(PanelPreferenceHandler handler) {
+    panel_preference_ = std::move(handler);
+  }
   void SetUpdateOpener(std::function<void()> opener);
   // A backend language push repaints an already-open window: static chrome
   // plus the dynamic command/workflow rows.
@@ -260,6 +264,7 @@ struct SettingsWindow : SettingsWindowT<SettingsWindow> {
   void JumpToRow(std::string const& page, std::string const& key);
 
   std::shared_ptr<rivet_app::API> api_;
+  PanelPreferenceHandler panel_preference_;
   std::function<void()> update_opener_;
   // True while Apply pushes values into the controls, so their change
   // handlers do not write them straight back.

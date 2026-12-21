@@ -17,6 +17,10 @@ public static class FulcrumNative {
     [DllImport("user32.dll")]
     public static extern bool IsWindowVisible(IntPtr hwnd);
     [DllImport("user32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    public static extern bool SetPropW(IntPtr hwnd, string name, IntPtr value);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    public static extern IntPtr RemovePropW(IntPtr hwnd, string name);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
     public static extern IntPtr GetPropW(IntPtr hwnd, string name);
     [DllImport("user32.dll")]
     public static extern IntPtr GetForegroundWindow();
@@ -222,6 +226,67 @@ try {
         $statusText = if ($status) { $status.Current.Name } else { '<missing>' }
         throw "$($_.Exception.Message); status=$statusText"
     }
+
+    # Enable production deactivation for this scenario only. Other probes
+    # deliberately switch focus between automation tools and the launcher.
+    $panel = [IntPtr]::new([int64]$window.Current.NativeWindowHandle)
+    $blurFlag = 'Fulcrum.Acceptance.TestBlur'
+    $summonKeys = if ((Find-ById $window 'StatusText').Current.Name -match 'Ctrl\+Alt\+Space') { '^% ' } else { '% ' }
+    $other = [System.Windows.Forms.Form]::new()
+    $other.Text = 'External keyboard focus probe'
+    $other.KeyPreview = $true
+    $other.Add_KeyDown({ param($sender,$e)
+        if ($e.KeyCode -eq [System.Windows.Forms.Keys]::Escape) { $sender.Tag = 'escaped' }
+    })
+    if (-not [FulcrumNative]::SetPropW($panel, $blurFlag, [IntPtr]::new(1))) {
+        throw 'cannot enable native deactivation test'
+    }
+    try {
+        $other.Show()
+        $other.Activate()
+        [void](Wait-Until 'focus transfer hides the resident panel' {
+            [System.Windows.Forms.Application]::DoEvents()
+            [FulcrumNative]::GetForegroundWindow() -eq $other.Handle -and
+                -not [FulcrumNative]::IsWindowVisible($panel) -and -not $process.HasExited
+        } -TimeoutSeconds 10)
+        [System.Windows.Forms.SendKeys]::SendWait('{ESC}')
+        [void](Wait-Until 'external app receives Escape' {
+            [System.Windows.Forms.Application]::DoEvents()
+            $other.Tag -eq 'escaped'
+        } -TimeoutSeconds 5)
+        [System.Windows.Forms.SendKeys]::SendWait($summonKeys)
+        [void](Wait-Until 'same HWND and query restored by global shortcut' {
+            [System.Windows.Forms.Application]::DoEvents()
+            if ([FulcrumNative]::GetForegroundWindow() -ne $panel) { return $false }
+            $box = Find-ById $window 'QueryBox'
+            $box -and $box.Current.HasKeyboardFocus -and
+                $box.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -eq '12*12' -and
+                (Find-ByNameFragment $window '144')
+        } -TimeoutSeconds 10)
+    } finally {
+        [void][FulcrumNative]::RemovePropW($panel, $blurFlag)
+        $other.Dispose()
+    }
+    [System.Windows.Forms.SendKeys]::SendWait('^k')
+    [void](Wait-Until 'actions layer visible' { Find-ById $window 'ActionsBack' })
+    [System.Windows.Forms.SendKeys]::SendWait('{ESC}')
+    [void](Wait-Until 'Escape returns to original calculator result' {
+        -not (Find-ById $window 'ActionsBack') -and (Find-ByNameFragment $window '144') -and
+            $query.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -eq '12*12'
+    })
+    [System.Windows.Forms.SendKeys]::SendWait('{ESC}')
+    [void](Wait-Until 'Escape clears query without hiding' {
+        [FulcrumNative]::GetForegroundWindow() -eq $panel -and
+            $query.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -eq ''
+    })
+    [System.Windows.Forms.SendKeys]::SendWait('{ESC}')
+    [void](Wait-Until 'Escape at root hides' { -not [FulcrumNative]::IsWindowVisible($panel) })
+    [System.Windows.Forms.SendKeys]::SendWait($summonKeys)
+    [void](Wait-Until 'resummoned root accepts input' {
+        [FulcrumNative]::GetForegroundWindow() -eq $panel -and $query.Current.HasKeyboardFocus
+    })
+    $screenCount = [System.Windows.Forms.Screen]::AllScreens.Count
+    Write-Output "e2e: native blur, external Escape, same HWND resume and Escape ladder passed; screens=$screenCount"
 
     # Packaged Windows regression: typing (not pasting) a real file-search
     # query must return a file row, not just unrelated fuzzy app rows. The
@@ -640,6 +705,9 @@ try {
         [System.Windows.Automation.SelectionItemPattern]::Pattern)
     $generalSelection.Select()
 
+    foreach ($key in 'windows-display','windows-reset-seconds') {
+        [void](Wait-Until "native settings control $key" { Find-ById $settingsWindow "settings-$key" })
+    }
     $startupControl = Wait-Until 'native Start at login toggle' {
         Find-ById $settingsWindow 'FulcrumStartAtLogin'
     }
@@ -838,7 +906,8 @@ try {
         vsCodeExistingWindow = $codeVerified
         warmFileRoot = $warmRoot
         homeFileRoot = [System.IO.Path]::GetPathRoot($fixtureDir)
-        actions = @('set:QueryBox=12*12','typed-find:Downloads-file','open-file:foreground-and-repeat','frame:steady-height','press:Enter','about:while-launcher-hidden','about:close-and-reopen','settings:six-native-tabs-and-workflow-editor','settings:commands-editor','command:tile-and-clear','settings:local-login-registry-roundtrip','launch:background-secondary','launch:secondary','quit:acceptance-tray-path','launch:again','resident:65s-hotkey-and-clipboard','msi-rm:query-and-end-session')
+        screenCount = $screenCount
+        actions = @('blur:external-focus','escape:external','hotkey:same-window-resume','escape:actions-query-hide','set:QueryBox=12*12','typed-find:Downloads-file','open-file:foreground-and-repeat','frame:steady-height','press:Enter','about:while-launcher-hidden','about:close-and-reopen','settings:six-native-tabs-and-workflow-editor','settings:commands-editor','command:tile-and-clear','settings:local-login-registry-roundtrip','launch:background-secondary','launch:secondary','quit:acceptance-tray-path','launch:again','resident:65s-hotkey-and-clipboard','msi-rm:query-and-end-session')
         assertions = @('no blank startup XAML frame','packaged WinUI window activated','QueryBox exposed through UI Automation','query crossed RVT1 into the embedded backend','native result list contains 144','typed find returns a real Downloads file row from the packaged Windows host','native file open and repeated activation bring the associated application to the foreground','window frame does not change height between calculator and file search','run-action emitted 144 to the native clipboard','tray About is a visible independent versioned window even while the launcher remains hidden','About can close and reopen without exiting the resident app','six native Settings destinations and visible Commands editor','dedicated update window opens independently, Close hides without quitting, and it reopens','native Start at login toggles HKCU Run and restores its prior value','login startup does not summon resident launcher','secondary exited without a phantom process','secondary summons primary','QuitApplication terminated primary normally','relaunch obtained same lease and painted the ready window','Restart Manager shutdown closes the hidden resident process normally')
     } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $output 'interaction-trace.json') -Encoding utf8
 } finally {

@@ -1,0 +1,71 @@
+#pragma once
+#include <algorithm>
+#include <cstdint>
+#include <optional>
+#include <string_view>
+
+namespace launcher {
+enum class Display { pointer, active, primary };
+inline Display display(std::string_view value) {
+  if (value == "active") return Display::active;
+  if (value == "primary") return Display::primary;
+  return Display::pointer;
+}
+
+// Resolve fresh candidates before activation. Never persist monitor handles.
+template<class Monitor>
+Monitor target(Display policy, Monitor pointer, Monitor active, Monitor primary) {
+  if (policy == Display::primary && primary) return primary;
+  if (policy == Display::active && active) return active;
+  return pointer ? pointer : primary;
+}
+
+struct Frame { int x, y, width, height; };
+inline Frame fit(int left, int top, int workWidth, int workHeight,
+                 unsigned dpiX, unsigned dpiY) {
+  constexpr int kWorkWidthPercent = 55;
+  constexpr int kWorkHeightPercent = 65;
+  auto scale = [](int dip, unsigned dpi) {
+    return (dip * static_cast<int>(dpi ? dpi : 96) + 48) / 96;
+  };
+  int width = (std::max)(1, (std::min)(scale(680, dpiX), workWidth * kWorkWidthPercent / 100));
+  int height = (std::max)(1, (std::min)(scale(640, dpiY), workHeight * kWorkHeightPercent / 100));
+  return {left + (workWidth - width) / 2, top + (workHeight - height) / 4, width, height};
+}
+
+// Time and navigation are independent of monitor topology. Duplicate
+// deactivation never extends the deadline. A delayed timer cannot clear a
+// newer session: always compare against the current hide timestamp.
+struct Session {
+  using Tick = std::uint64_t;
+  unsigned seconds = 30;
+  std::optional<Tick> hidden;
+  void hide(Tick now) { if (!hidden) hidden = now; }
+  Tick remaining(Tick now) const {
+    if (!hidden) return 0;
+    auto elapsed = now - *hidden;
+    Tick duration = seconds * 1000ULL;
+    return elapsed < duration ? duration - elapsed : 0;
+  }
+  bool expire(Tick now) {
+    if (!hidden || remaining(now)) return false;
+    hidden.reset();
+    return true;
+  }
+  bool summon(Tick now) {
+    bool reset = expire(now);
+    hidden.reset();
+    return reset;
+  }
+};
+
+enum class Escape { ignore, actions, detail, ai, clear, hide };
+inline Escape escape(bool visible, bool focused, bool composing, bool actions,
+                     bool detail, bool ai, bool query) {
+  if (!visible || !focused || composing) return Escape::ignore;
+  if (actions) return Escape::actions;
+  if (detail) return Escape::detail;
+  if (ai) return Escape::ai;
+  return query ? Escape::clear : Escape::hide;
+}
+}  // namespace launcher

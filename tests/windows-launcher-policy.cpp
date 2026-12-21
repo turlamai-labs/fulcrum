@@ -1,0 +1,57 @@
+#include "../windows/LauncherPolicy.h"
+#include <cassert>
+#include <iostream>
+
+int main() {
+  using namespace launcher;
+  // A is primary, B is left of A, C is above A with a top taskbar.
+  enum Screen { missing, A, B, C };
+  Session session;
+  session.hide(100);
+  session.hide(200);
+  assert(target(display("pointer"), B, C, A) == B);
+  assert(target(display("active"), B, C, A) == C);
+  assert(target(display("primary"), B, C, A) == A);
+  assert(target(display("stale"), B, C, A) == B);
+  assert(target(Display::active, B, missing, A) == B);
+  assert(target(Display::active, missing, missing, A) == A);
+  assert(target(Display::pointer, missing, C, A) == A);
+  assert(target(Display::primary, B, C, missing) == B);
+  auto a = fit(0, 0, 1920, 1040, 96, 96);
+  auto b = fit(-2560, 0, 2560, 1400, 144, 144);
+  auto c = fit(0, -2080, 3840, 2080, 192, 192);
+  assert(a.width == 680 && a.height == 640 && a.x == 620 && a.y == 100);
+  assert(b.width == 1020 && b.height == 910 && b.x == -1790 && b.y == 122);
+  assert(c.width == 1360 && c.height == 1280 && c.x == 1240 && c.y == -1880);
+  for (unsigned dpi : {0, 96, 120, 144, 168, 192, 240}) {
+    for (int w : {640, 768, 1280, 1920, 3840}) {
+      auto frame = fit(-w, -800, w, 760, dpi, dpi);
+      assert(frame.x >= -w && frame.x + frame.width <= 0);
+      assert(frame.y >= -800 && frame.y + frame.height <= -40);
+      assert(frame.width <= w * 55 / 100 && frame.height <= 760 * 65 / 100);
+    }
+  }
+  assert(session.remaining(30099) == 1);
+  assert(!session.summon(30099));
+  assert(!session.expire(30100)); // stale timer after a successful summon
+  session.hide(40000);
+  assert(!session.expire(40100));
+  assert(session.summon(70000)); // overdue timer, deadline inclusive
+  for (unsigned seconds = 0; seconds <= 180; ++seconds) {
+    session.seconds = seconds;
+    session.hide(1000);
+    if (seconds) assert(!session.expire(999 + 1000 * seconds));
+    assert(session.expire(1000 + 1000 * seconds));
+    assert(!session.expire(200000));
+  }
+  using E = Escape;
+  assert(escape(false,true,false,true,true,true,true) == E::ignore);
+  assert(escape(true,false,false,true,true,true,true) == E::ignore);
+  assert(escape(true,true,true,true,true,true,true) == E::ignore);
+  assert(escape(true,true,false,true,true,true,true) == E::actions);
+  assert(escape(true,true,false,false,true,true,true) == E::detail);
+  assert(escape(true,true,false,false,false,true,true) == E::ai);
+  assert(escape(true,true,false,false,false,false,true) == E::clear);
+  assert(escape(true,true,false,false,false,false,false) == E::hide);
+  std::cout << "Simulated three displays, 35 work-area/DPI cases, 181 delays and Escape passed\n";
+}

@@ -566,6 +566,9 @@ mx::UIElement SettingsWindow::MakeRow(SettingRow const& row) {
     box.KeyDown({this, &SettingsWindow::Text_KeyDown});
     control = box;
   }
+  if (row.key == "windows-display" || row.key == "windows-reset-seconds") {
+    mxa::AutomationProperties::SetAutomationId(control, to_wide("settings-" + row.key));
+  }
   set_tag(control, row.key);
   mxa::AutomationProperties::SetName(control, label);
   control.VerticalAlignment(mx::VerticalAlignment::Center);
@@ -718,7 +721,7 @@ void SettingsWindow::Write(std::string key, std::string value) {
   std::string const lang = language_;
   off_thread<bool>(*this,
       attempt<bool>([api, key, value] { return api->settings_set(key, value).get(); }),
-      [lang, key](SettingsWindow& window, Outcome<bool> out) {
+      [lang, key, value](SettingsWindow& window, Outcome<bool> out) {
         // The backend refused the value (grammar, range): say so on the row
         // and fall back to what it actually holds.
         if (!out.error.empty()) {
@@ -735,6 +738,10 @@ void SettingsWindow::Write(std::string key, std::string value) {
           return;
         }
         window.ClearRowError(key);
+        if (window.panel_preference_ &&
+            (key == "windows-display" || key == "windows-reset-seconds")) {
+          window.panel_preference_(key, value);
+        }
         if (key == "ai-provider") window.RefreshAiStatus();
         if (key == "language") window.RefreshLanguage(window.values_["language"]);
       });
