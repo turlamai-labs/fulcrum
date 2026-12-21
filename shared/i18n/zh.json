@@ -269,6 +269,8 @@
   "settings.web-search-enabled": "网页搜索",
   "settings.hint.web-search-enabled": "提供 bang 快捷方式（!g、!d…）与网页回退行。",
   "settings.hint.default-engine": "通用网页搜索行使用的引擎。",
+  "settings.file-priority-folders": "优先索引目录",
+  "settings.hint.file-priority-folders": "最多 8 个绝对目录路径，用英文分号分隔。重启后生效。Windows 仅支持本地固定磁盘。",
   "settings.files-in-launcher": "在启动器中搜索文件",
   "settings.hint.files-in-launcher": "输入 find 搜索文件来源；关闭后不显示文件结果。",
   "settings.clipboard-enabled": "剪贴板历史",

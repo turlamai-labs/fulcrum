@@ -231,6 +231,8 @@ platform search times out or is temporarily unavailable. Install `plocate`
 on Linux for fast broad searches; with neither platform results nor a known
 local match, Fulcrum says so honestly.
 
+In Settings → File Search, enter up to eight absolute priority folders separated by semicolons, for example `D:\Firmware;E:\Sources`. Restart Fulcrum. Each eligible folder joins the first scan round alongside the default sources. Windows accepts ready local fixed drives only. Missing paths, links and excluded caches are skipped. Clearing this field restores the default scan order after restart. The paths are saved in settings and may be included in settings sync.
+
 Type `file index` to see whether the local catalog is idle, scanning, ready,
 partially ready because a folder was unreadable, or failed. A partial scan
 preserves older entries instead of treating an access denial as deletion.

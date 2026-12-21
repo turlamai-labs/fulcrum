@@ -152,7 +152,32 @@
                   #:when (existing-directory expanded))
          (simple-form-path expanded))))))
 
+(define (priority-roots text os volumes)
+  ;; Never probe a UNC or mapped path while building the Windows root list.
+  ;; The native host supplies only ready, fixed drives. Check each ancestor
+  ;; so a direct path cannot bypass the walker's cache and symlink exclusions.
+  (define (eligible raw)
+    (with-handlers ([exn:fail? (lambda (_) #f)])
+      (and (complete-path? raw)
+           (not (regexp-match? #px"^[/\\\\]{2}" raw))
+           (or (not (eq? os 'windows))
+               (and (drive-letter-of raw)
+                    (member (drive-letter-of raw) (map drive-letter-of volumes))))
+           (let* ([p (simplify-path raw #f)] [parts (explode-path p)])
+             (and (> (length parts) 1)
+                  (let loop ([parent (car parts)] [rest (cdr parts)])
+                    (cond
+                      [(null? rest) p]
+                      [else
+                       (define child (build-path parent (car rest)))
+                       (and (not (ignored-directory? child))
+                            (not (link-exists? child))
+                            (loop child (cdr rest)))])))))))
+  (define entries (filter non-empty-string? (map string-trim (string-split text ";"))))
+  (filter-map eligible (take entries (min 8 (length entries)))))
+
 (define (default-file-catalog-roots
+         #:priority [priority ""]
          #:home [home (find-system-path 'home-dir)]
          #:os [os (system-type 'os)]
          #:env [env getenv]
@@ -192,7 +217,7 @@
   (define volumes
     (data-volume-roots #:os os #:all-roots all-roots))
   (remove-duplicates
-   (append base cloud volumes)
+   (append (priority-roots priority os volumes) base cloud volumes)
    (if (eq? os 'windows) string-ci=? string=?)
    #:key path->string))
 
