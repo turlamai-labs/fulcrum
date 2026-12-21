@@ -280,11 +280,15 @@ def main():
     press("workflow-add-step")
     verify_step(1, "trim")
     press_step(1, "trim", ("Edit", "workflow-edit-step-1"))
+    # The add box can still contain "trim" before GTK dispatches Edit.
+    # Synchronize on edit mode itself before replacing that value.
+    control("workflow-cancel-edit")
     wait_for("loaded trim for editing", lambda: text(control("workflow-step-expression")) == "trim")
     enter("workflow-step-expression", "upper")
     press("workflow-add-step")
     verify_step(1, "upper")
     press_step(1, "upper", ("Edit", "workflow-edit-step-1"))
+    control("workflow-cancel-edit")
     wait_for("loaded upper for editing", lambda: text(control("workflow-step-expression")) == "upper")
     enter("workflow-step-expression", "lower")
     press("workflow-cancel-edit")
