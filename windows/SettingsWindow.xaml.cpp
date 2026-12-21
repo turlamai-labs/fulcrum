@@ -20,6 +20,7 @@
 #include <winrt/Windows.Storage.Pickers.h>
 #include <winrt/Windows.UI.Text.h>
 #include <winrt/Microsoft.UI.Xaml.Automation.h>
+#include <winrt/Microsoft.UI.Xaml.Automation.Peers.h>
 #include <winrt/Microsoft.UI.Windowing.h>
 
 namespace winrt::RivetHost::implementation {
@@ -435,7 +436,10 @@ void SettingsWindow::SetSchema(Rows rows) {
       header.Content(caption);
       header.Margin(mx::Thickness{0, items.Size() ? 12.0 : 0.0, 0, 2});
       mxa::AutomationProperties::SetName(header, caption.Text());
-      mxa::AutomationProperties::SetAutomationId(caption, to_wide("settings-group-" + group));
+      // WinUI's default header style can hide the whole subtree from UIA.
+      mxa::AutomationProperties::SetAccessibilityView(header, mxa::Peers::AccessibilityView::Content);
+      mxa::AutomationProperties::SetAccessibilityView(caption, mxa::Peers::AccessibilityView::Raw);
+      mxa::AutomationProperties::SetAutomationId(header, to_wide("settings-group-" + group));
       set_tag(header, group);
       items.Append(header);
     }
