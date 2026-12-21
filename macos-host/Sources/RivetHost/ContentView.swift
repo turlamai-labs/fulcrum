@@ -261,7 +261,7 @@ struct ResultRowView: View {
                 (hitHighlighted(row.displaySubtitle, ranges: row.subtitleHitRanges,
                                 scheme: scheme)
                  ?? Text(row.displaySubtitle))
-                    .font(.system(size: 11.5))
+                    .font(.system(size: 12))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .truncationMode(.tail)
@@ -269,7 +269,7 @@ struct ResultRowView: View {
             Spacer(minLength: 8)
             if row.isSensitive {
                 Text(model.t("sensitiveBadge"))
-                    .font(.system(size: 10, weight: .semibold))
+                    .font(.system(size: 12, weight: .semibold))
                     .padding(.horizontal, 7)
                     .padding(.vertical, 2)
                     .background(
@@ -279,7 +279,7 @@ struct ResultRowView: View {
             }
             if !row.badge.isEmpty {
                 Text(row.badge)
-                    .font(.system(size: 10, weight: .semibold))
+                    .font(.system(size: 12, weight: .semibold))
                     .padding(.horizontal, 7)
                     .padding(.vertical, 2)
                     .background(
@@ -288,7 +288,7 @@ struct ResultRowView: View {
             }
             if isSelected {
                 Text("↵")
-                    .font(.system(size: 11, weight: .semibold, design: .rounded))
+                    .font(.system(size: 12, weight: .semibold, design: .rounded))
                     .foregroundStyle(FulcrumTheme.accentText(scheme))
                     .padding(.horizontal, 7)
                     .padding(.vertical, 2)
@@ -329,10 +329,10 @@ struct AiStreamView: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
                 Image(systemName: "sparkles")
-                    .font(.system(size: 11, weight: .medium))
+                    .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(FulcrumTheme.accentText(scheme))
                 Text(header)
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(.secondary)
                 Spacer()
                 if state.phase == "running" {
@@ -342,7 +342,7 @@ struct AiStreamView: View {
             }
             ScrollView {
                 Text(displayText)
-                    .font(.system(size: 12.5))
+                    .font(.system(size: 13))
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -350,12 +350,12 @@ struct AiStreamView: View {
             .frame(maxHeight: 170)
             if state.phase == "done" {
                 Text(I18nService.shared.t("aiCopiedHint"))
-                    .font(.system(size: 10.5))
+                    .font(.system(size: 12))
                     .foregroundStyle(.tertiary)
             }
             if let error = state.error, !error.isEmpty {
                 Text(error)
-                    .font(.system(size: 11))
+                    .font(.system(size: 12))
                     .foregroundStyle(FulcrumTheme.danger(scheme))
             }
         }
@@ -397,10 +397,10 @@ struct PluginDetailView: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
                 Image(systemName: "puzzlepiece.extension")
-                    .font(.system(size: 11, weight: .medium))
+                    .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(FulcrumTheme.accentText(scheme))
                 Text(I18nService.shared.t("detailTitle"))
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(.secondary)
                 Spacer()
             }
@@ -408,17 +408,17 @@ struct PluginDetailView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     if !state.text.isEmpty {
                         Text(state.text)
-                            .font(.system(size: 12.5))
+                            .font(.system(size: 13))
                             .textSelection(.enabled)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     ForEach(state.metadata, id: \.0, content: { pair in
                         HStack(alignment: .firstTextBaseline, spacing: 8) {
                             Text(pair.0)
-                                .font(.system(size: 11, weight: .semibold))
+                                .font(.system(size: 12, weight: .semibold))
                                 .foregroundStyle(.secondary)
                             Text(pair.1)
-                                .font(.system(size: 11.5))
+                                .font(.system(size: 12))
                                 .textSelection(.enabled)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }
@@ -452,7 +452,7 @@ struct LauncherView: View {
                 TextField(model.t("searchPlaceholder"),
                           text: $model.query)
                     .textFieldStyle(.plain)
-                    .font(.system(size: 19, weight: .medium))
+                    .font(.system(size: 18, weight: .medium))
                     .accessibilityIdentifier("FulcrumQuery")
                     .focused($queryFocused)
                     .onSubmit { model.runSelected() }
@@ -558,15 +558,15 @@ struct LauncherView: View {
                 Text(model.showingActions
                       ? model.t("navigationHintActions")
                       : model.t("navigationHintMac"))
-                    .font(.system(size: 11))
+                    .font(.system(size: 12))
                     .foregroundStyle(.secondary)
                     .textSelection(.enabled)
                 Spacer()
                 Text(model.status)
-                    .font(.system(size: 11, weight: .medium))
+                    .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(.tertiary)
-                    .lineLimit(1)
-                    .truncationMode(.head)
+                    .multilineTextAlignment(.trailing)
+                    .lineLimit(3)
                     .textSelection(.enabled)
                     .help(model.status)
             }
@@ -641,11 +641,11 @@ private struct ActionsModebarView: View {
                     Image(systemName: "chevron.left")
                         .font(.system(size: 9, weight: .semibold))
                     Text("esc")
-                        .font(.system(size: 10.5))
+                        .font(.system(size: 12))
                 }
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 6)
-                .padding(.vertical, 1)
+                .frame(minHeight: 28)
                 .overlay(
                     RoundedRectangle(cornerRadius: 5)
                         .strokeBorder(Color.primary.opacity(0.10), lineWidth: 1))
@@ -653,16 +653,16 @@ private struct ActionsModebarView: View {
             .buttonStyle(.plain)
             .accessibilityIdentifier("FulcrumActionsBack")
             Text(label)
-                .font(.system(size: 11))
+                .font(.system(size: 12))
                 .foregroundStyle(.secondary)
             Text(parentTitle)
-                .font(.system(size: 11, weight: .semibold))
+                .font(.system(size: 12, weight: .semibold))
                 .lineLimit(1)
                 .truncationMode(.tail)
             Spacer(minLength: 8)
             if !badge.isEmpty {
                 Text(badge)
-                    .font(.system(size: 10, weight: .semibold))
+                    .font(.system(size: 12, weight: .semibold))
                     .padding(.horizontal, 7)
                     .padding(.vertical, 2)
                     .background(Capsule().fill(Color.primary.opacity(0.06)))

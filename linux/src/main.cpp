@@ -254,8 +254,11 @@ window.fulcrum-window entry {
   border: none;
   box-shadow: none;
   outline: none;
-  font-size: 19px;
+  font-size: 18px;
   padding: 10px 4px;
+}
+window.fulcrum-window .fulcrum-search-icon {
+  opacity: 0.75;
 }
 window.fulcrum-window list {
   padding: 2px 8px 8px;
@@ -276,7 +279,7 @@ window.fulcrum-window list row:selected {
   font-weight: 500;
 }
 .fulcrum-row-subtitle {
-  font-size: 11.5px;
+  font-size: 12px;
 }
 .fulcrum-row-icon {
   background-color: alpha(#D97706, 0.12);
@@ -287,11 +290,11 @@ window.fulcrum-window list row:selected {
   background-color: alpha(#D97706, 0.14);
   border-radius: 9px;
   padding: 1px 7px;
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 600;
 }
 .fulcrum-enter {
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   opacity: 0;
 }
@@ -299,29 +302,29 @@ list row:selected .fulcrum-enter {
   opacity: 1;
 }
 .fulcrum-slot-header {
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
 }
 .fulcrum-body {
-  font-size: 12.5px;
+  font-size: 13px;
 }
 .fulcrum-hint {
-  font-size: 11px;
+  font-size: 12px;
 }
 .fulcrum-status {
-  font-size: 11px;
+  font-size: 12px;
 }
 .fulcrum-modebar {
   padding: 4px 6px;
 }
 .fulcrum-modebar button {
-  font-size: 10.5px;
+  font-size: 12px;
   padding: 1px 6px;
   border-radius: 5px;
-  min-height: 0;
+  min-height: 24px;
 }
 .fulcrum-mode-title {
-  font-size: 11px;
+  font-size: 12px;
 }
 )CSS";
 
@@ -1101,7 +1104,8 @@ void release_command_grabs();
 
 struct Launcher {
   GtkWindow* window{nullptr};
-  GtkSearchEntry* search{nullptr};
+  GtkEntry* search{nullptr};
+  GtkWidget* search_icon{nullptr};
   GtkListBox* results{nullptr};
   GtkLabel* status{nullptr};
   GtkButton* hotkey_fix{nullptr};
@@ -1188,6 +1192,11 @@ struct Launcher {
 
   void set_status(std::string const& message) {
     gtk_label_set_text(status, message.c_str());
+    // A routine resident-ready hint is redundant while the search is open.
+    // Hide only that informational label; diagnostic errors (including a
+    // sticky Wayland permission failure) remain selectable and visible.
+    gtk_widget_set_visible(GTK_WIDGET(status),
+                           !message.empty() && message != tr("ready"));
   }
 
   void set_ready_status() {
@@ -2297,7 +2306,7 @@ void set_i18n_language(std::string const& lang) {
   bool const changed = g_i18n_active.exchange(active) != active;
   auto& launcher = Launcher::instance();
   if (launcher.search != nullptr) {
-    gtk_search_entry_set_placeholder_text(launcher.search,
+    gtk_entry_set_placeholder_text(launcher.search,
                                           tr("searchPlaceholder").c_str());
   }
   if (launcher.navigation_hint != nullptr) {
@@ -6132,7 +6141,9 @@ gboolean on_close_request(GtkWindow*, gpointer) {
   return TRUE;
 }
 
-void on_search_changed(GtkSearchEntry*, gpointer) {
+void on_search_changed(GtkEntry* entry, gpointer) {
+  gtk_entry_set_icon_from_icon_name(entry, GTK_ENTRY_ICON_SECONDARY,
+      *gtk_editable_get_text(GTK_EDITABLE(entry)) ? "edit-clear-symbolic" : nullptr);
   Launcher& launcher = Launcher::instance();
   if (launcher.search_source != 0) {
     g_source_remove(launcher.search_source);
@@ -6361,18 +6372,36 @@ void on_activate(GtkApplication* app, gpointer) {
   gtk_widget_add_css_class(window, "fulcrum-window");
 
   auto* root = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
-  auto* search = gtk_search_entry_new();
-  gtk_search_entry_set_placeholder_text(GTK_SEARCH_ENTRY(search),
-                                        "Search apps, clipboard, snippets, the web…");
+  // GtkSearchEntry's built-in icon and placeholder use independently padded
+  // subnodes. A centered image and normal editable entry share one baseline.
+  auto* search_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
+  gtk_widget_set_margin_top(search_row, 10);
+  gtk_widget_set_margin_start(search_row, 18);
+  gtk_widget_set_margin_end(search_row, 14);
+  auto const* search_icon_name = pick_icon({"system-search-symbolic",
+                                           "edit-find-symbolic"});
+  auto* search_icon = gtk_image_new_from_icon_name(
+      search_icon_name == nullptr ? "edit-find-symbolic" : search_icon_name);
+  gtk_image_set_pixel_size(GTK_IMAGE(search_icon), 22);
+  gtk_widget_set_size_request(search_icon, 24, 24);
+  gtk_widget_set_valign(search_icon, GTK_ALIGN_CENTER);
+  gtk_widget_add_css_class(search_icon, "fulcrum-search-icon");
+  gtk_box_append(GTK_BOX(search_row), search_icon);
+  launcher.search_icon = search_icon;
+  auto* search = gtk_entry_new();
+  gtk_entry_set_placeholder_text(GTK_ENTRY(search),
+                                 "Search apps, clipboard, snippets, the web…");
   gtk_accessible_update_property(GTK_ACCESSIBLE(search),
                                  GTK_ACCESSIBLE_PROPERTY_LABEL,
                                  "FulcrumQuery", -1);
-  gtk_widget_set_margin_top(search, 10);
-  gtk_widget_set_margin_start(search, 10);
-  gtk_widget_set_margin_end(search, 10);
-  launcher.search = GTK_SEARCH_ENTRY(search);
+  g_signal_connect(search, "icon-press",
+      G_CALLBACK(+[](GtkEntry* field, GtkEntryIconPosition pos, gpointer) {
+        if (pos == GTK_ENTRY_ICON_SECONDARY)
+          gtk_editable_set_text(GTK_EDITABLE(field), "");
+      }), nullptr);
+  gtk_widget_set_valign(search, GTK_ALIGN_CENTER);
   gtk_widget_set_hexpand(search, TRUE);
-  auto* search_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+  launcher.search = GTK_ENTRY(search);
   gtk_box_append(GTK_BOX(search_row), search);
 
   auto* status = gtk_label_new("Starting embedded Racket CS…");
@@ -6540,7 +6569,7 @@ void on_activate(GtkApplication* app, gpointer) {
   gtk_window_set_child(launcher.window, root);
   set_i18n_language(g_i18n_active.load() == 0 ? "zh" : "en");
 
-  g_signal_connect(search, "search-changed",
+  g_signal_connect(search, "changed",
                    G_CALLBACK(on_search_changed), nullptr);
   g_signal_connect(results, "row-activated",
                    G_CALLBACK(on_row_activated), nullptr);
