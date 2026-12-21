@@ -1596,6 +1596,9 @@ void MainWindow::ShowLauncher() {
   // the panel and kick a search so rows arrive; the automatic startup
   // show still waits for the first native rows (ApplyResults).
   if (!startup_presented_) {
+    // A summon before the initial response owns visibility from now on.
+    // Its late result must not reopen the launcher after an intervening blur.
+    startup_presented_ = true;
     SearchAsync(std::wstring(QueryBox().Text()));
   }
   HWND const panel = WindowHandle();
@@ -1668,7 +1671,12 @@ void MainWindow::ResetToRoot() {
   pending_restore_arg_.clear();
   ActionsModebar().Visibility(winrt::Microsoft::UI::Xaml::Visibility::Collapsed);
   HintBar().Text(t("navigationHint"));
+  ActionsModeTitle().Text(L"");
+  ActionsModeBadge().Text(L"");
   suppress_ai_ = true;
+  AiText().Text(L"");
+  DetailText().Text(L"");
+  DetailMetadata().ItemsSource(nullptr);
   DismissAiPanel();
   DismissDetailPanel();
   QueryBox().Text(L"");
@@ -2407,7 +2415,7 @@ void MainWindow::RevealSensitiveSelection() {
   auto const dispatcher = DispatcherQueue();
   auto const weak = get_weak();
   auto api = api_;
-  auto const epoch = ++navigation_epoch_;
+  auto const epoch = navigation_epoch_;
   std::thread([weak, api, dispatcher, row, epoch]() mutable {
     try {
       auto const raw = api->clipboard_reveal(row.arg).get();

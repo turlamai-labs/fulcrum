@@ -101,7 +101,7 @@
          "Display for the Windows launcher"
          '(general search select ("pointer" "active" "primary")))
    'windows-reset-seconds
-   (list (lambda (v) (and (exact-integer? v) (<= 0 v 180))) 30
+   (list (integer-in 0 180) 30
          "Hidden time before the Windows launcher returns to root"
          '(general search number (0 180)))
    'no-results-fallback
@@ -417,7 +417,7 @@
                             (settings-value->wire (settings-get manager key)))))))))))
 
 ;; Keys an export may carry, by prototype category. Appearance is the
-;; General page minus the hotkey (a device binding); Features is every
+;; General page minus the hotkey and Windows panel preferences; Features is every
 ;; toggle and select on a Features page — never a free-text field, which can
 ;; hold personal content. AI, Privacy, Sync, credentials, source paths,
 ;; indexes, history, permission grants and startup never leave the device.

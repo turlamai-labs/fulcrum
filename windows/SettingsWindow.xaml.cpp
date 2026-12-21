@@ -2475,6 +2475,10 @@ void SettingsWindow::Number_Changed(
   if (std::isnan(value)) {
     return;
   }
+  if (tag_key(sender) == "windows-reset-seconds" && std::trunc(value) != value) {
+    sender.Value(std::trunc(value));
+    return;
+  }
   Write(tag_key(sender), std::to_string(static_cast<long long>(value)));
 }
 
