@@ -332,6 +332,7 @@ try {
                 (Find-ByNameFragment $list 'main.c')) { return $true }
             return $false
         } -TimeoutSeconds 30)
+        Write-Output 'e2e: find main.c matched the fixture without retyping'
         Set-Content -LiteralPath $fixturePath -Value 'packaged search fixture' -Encoding utf8
         $query.SetFocus()
         [System.Windows.Forms.SendKeys]::SendWait('^a')
@@ -738,7 +739,12 @@ try {
         [void](Wait-Until "persisted session interval $seconds" {
             $path = Join-Path $data 'settings.json'
             if (-not (Test-Path -LiteralPath $path)) { return $false }
-            $stored = (Get-Content -Raw -LiteralPath $path | ConvertFrom-Json).'windows-reset-seconds'
+            # A concurrent settings replacement can remove the path after Test-Path.
+            try {
+                $stored = (Get-Content -Raw -LiteralPath $path -ErrorAction Stop | ConvertFrom-Json).'windows-reset-seconds'
+            } catch [System.Management.Automation.ItemNotFoundException] {
+                return $false
+            }
             $null -ne $stored -and $stored -eq $seconds
         } -TimeoutSeconds 10)
         if ($seconds -eq 1) {
