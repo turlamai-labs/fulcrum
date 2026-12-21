@@ -626,6 +626,12 @@ try {
     foreach ($group in @('workspace','features','preferences')) {
         $heading = Wait-Until "named settings group $group" {
             $node = Find-ById $settingsWindow "settings-group-$group"
+            # The header container can be omitted from the control view.
+            # Validate the caption that actually renders inside it.
+            if (!$node) {
+                $label = @{workspace='Workspace';features='Features';preferences='Preferences'}[$group]
+                $node = Find-ByName $settingsWindow $label
+            }
             if ($node -and $node.Current.Name) { return $node }
         }
         if ($heading.Current.IsKeyboardFocusable -or $heading.GetCurrentPropertyValue(

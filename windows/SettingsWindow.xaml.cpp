@@ -341,7 +341,7 @@ SettingsWindow::SettingsWindow() {
       appWindow.Resize(winrt::Windows::Graphics::SizeInt32{760, 640});
     }
     // AppWindow sizes are physical pixels; the first activation knows the
-    // monitor's scale and resizes to 760x640 effective (clamped to the work
+    // monitor's scale and resizes to the prototype bounds (clamped to the work
     // area), so a scaled display does not squeeze the rows.
     Activated({this, &SettingsWindow::First_Activated});
     // Keep current-main's Rivet-owned icon fix: passing an EXE path to
@@ -356,9 +356,8 @@ void SettingsWindow::First_Activated(wf::IInspectable const&, mx::WindowActivate
   if (sized_) return;
   sized_ = true;
   try {
-    // Fifteen grouped destinations and a description line per page need more
-    // room than the old six-item form; the three hosts keep one size. The
-    // window's own DPI (the content's XamlRoot is still unset this early).
+    // Use the window DPI before the content has a XamlRoot. Center the
+    // larger settings layout so the bottom controls remain reachable.
     auto const dpi = ::GetDpiForWindow(rivet::system::NativeWindowHandle(*this));
     auto const scale = dpi == 0 ? 1.0 : static_cast<double>(dpi) / 96.0;
     auto appWindow = this->AppWindow();
@@ -367,8 +366,12 @@ void SettingsWindow::First_Activated(wf::IInspectable const&, mx::WindowActivate
     auto const fit = [&](double wanted, int available) {
       return std::max(320, std::min(static_cast<int>(wanted), available));
     };
-    appWindow.Resize(winrt::Windows::Graphics::SizeInt32{
-        fit(760 * scale, work.Width), fit(640 * scale, work.Height)});
+    auto width = fit(1080 * scale, work.Width);
+    auto height = fit(840 * scale, work.Height);
+    SettingsNavigation().OpenPaneLength(width / scale < 960 ? 208 : 240);
+    appWindow.MoveAndResize(winrt::Windows::Graphics::RectInt32{
+        work.X + (work.Width - width) / 2, work.Y + (work.Height - height) / 2,
+        width, height});
   } catch (...) {
     // Sizing is cosmetic; the window stays usable at its default size.
   }
@@ -428,10 +431,11 @@ void SettingsWindow::SetSchema(Rows rows) {
       caption.Style(Content().as<mx::FrameworkElement>().Resources()
                         .Lookup(winrt::box_value(L"SidebarGroupCaption")).as<mx::Style>());
       caption.Text(T("settings.group." + group));
+      mxa::AutomationProperties::SetName(caption, caption.Text());
       header.Content(caption);
       header.Margin(mx::Thickness{0, items.Size() ? 12.0 : 0.0, 0, 2});
       mxa::AutomationProperties::SetName(header, caption.Text());
-      mxa::AutomationProperties::SetAutomationId(header, to_wide("settings-group-" + group));
+      mxa::AutomationProperties::SetAutomationId(caption, to_wide("settings-group-" + group));
       set_tag(header, group);
       items.Append(header);
     }
@@ -861,6 +865,7 @@ void SettingsWindow::ApplyLocalization(std::string const& language) {
     if (auto header = entry.try_as<mxc::NavigationViewItemHeader>()) {
       auto caption = header.Content().as<mxc::TextBlock>();
       caption.Text(T("settings.group." + key));
+      mxa::AutomationProperties::SetName(caption, caption.Text());
       mxa::AutomationProperties::SetName(header, caption.Text());
     } else if (auto item = entry.try_as<mxc::NavigationViewItem>()) {
       item.Content(winrt::box_value(T("settings.nav." + key)));
