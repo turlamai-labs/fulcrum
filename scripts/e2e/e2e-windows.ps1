@@ -622,6 +622,17 @@ try {
             Find-ById $settingsWindow "settings-sidebar-$section"
         })
     }
+    # Group captions must never compete with pages for selection.
+    foreach ($group in @('workspace','features','preferences')) {
+        $heading = Wait-Until "named settings group $group" {
+            $node = Find-ById $settingsWindow "settings-group-$group"
+            if ($node -and $node.Current.Name) { return $node }
+        }
+        if ($heading.Current.IsKeyboardFocusable -or $heading.GetCurrentPropertyValue(
+            [System.Windows.Automation.AutomationElement]::IsSelectionItemPatternAvailableProperty)) {
+            throw "Settings group $group is exposed as a selectable page"
+        }
+    }
     $commandsTab = Find-ById $settingsWindow 'settings-sidebar-commands'
     $commandsSelection = [System.Windows.Automation.SelectionItemPattern]$commandsTab.GetCurrentPattern(
         [System.Windows.Automation.SelectionItemPattern]::Pattern)

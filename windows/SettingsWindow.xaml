@@ -14,6 +14,14 @@
          text below is the English fallback. -->
     <Grid KeyDown="Root_KeyDown">
         <Grid.Resources>
+            <!-- Match the prototype's nav-group/nav-item hierarchy. Let the
+                 theme supply high-contrast brushes and system text scaling. -->
+            <Style x:Key="SidebarGroupCaption" TargetType="TextBlock">
+                <Setter Property="FontSize" Value="12" />
+                <Setter Property="FontWeight" Value="SemiBold" />
+                <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}" />
+                <Setter Property="TextWrapping" Value="Wrap" />
+            </Style>
             <Style x:Key="Card" TargetType="Border">
                 <Setter Property="Background" Value="{ThemeResource CardBackgroundFillColorDefaultBrush}" />
                 <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}" />
@@ -22,6 +30,8 @@
                 <Setter Property="Padding" Value="16,4,16,4" />
             </Style>
             <Style x:Key="SectionTitle" TargetType="TextBlock">
+                <Setter Property="FontSize" Value="20" />
+                <Setter Property="FontWeight" Value="SemiBold" />
                 <Setter Property="Margin" Value="0,18,0,6" />
             </Style>
             <Style x:Key="PageDescription" TargetType="TextBlock" BasedOn="{StaticResource CaptionTextBlockStyle}">
@@ -58,16 +68,16 @@
         </Grid.Resources>
 
         <NavigationView x:Name="SettingsNavigation" PaneDisplayMode="Left"
-                        OpenPaneLength="216"
+                        OpenPaneLength="240"
                         IsPaneToggleButtonVisible="False" IsBackButtonVisible="Collapsed"
                         IsSettingsVisible="False" IsPaneOpen="True"
                         SelectionChanged="Navigation_SelectionChanged">
             <!-- Settings search: filters the rows the window already holds
                  (no RPC), and a result jumps to its page and row. -->
             <NavigationView.PaneCustomContent>
-                <TextBox x:Name="SettingsSearch" Header="Search settings" PlaceholderText="Search settings"
+                <TextBox x:Name="SettingsSearch" AutomationProperties.Name="Search settings" PlaceholderText="Search settings"
                          AutomationProperties.AutomationId="settings-search"
-                         Margin="12,12,12,0" TextChanged="Search_TextChanged"
+                         Margin="16,16,16,4" TextChanged="Search_TextChanged"
                          KeyDown="Search_KeyDown" />
             </NavigationView.PaneCustomContent>
             <ScrollViewer>

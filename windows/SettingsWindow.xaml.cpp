@@ -307,6 +307,27 @@ mxc::TextBlock make_hint(std::wstring const& text) {
   return hint;
 }
 
+// Icons are presentation only. Page order and labels still come from settings-ui.
+mxc::Symbol sidebar_symbol(std::string const& id) {
+  using S = mxc::Symbol;
+  if (id == "general") return S::Setting;
+  if (id == "files") return S::Folder;
+  if (id == "apps") return S::AllApps;
+  if (id == "commands") return S::Keyboard;
+  if (id == "clipboard") return S::Paste;
+  if (id == "snippets") return S::Document;
+  if (id == "quicklinks") return S::Link;
+  if (id == "extensions") return S::Library;
+  if (id == "workflows") return S::List;
+  if (id == "windows") return S::TwoPage;
+  if (id == "calculator") return S::Calculator;
+  if (id == "symbols") return S::Emoji;
+  if (id == "system") return S::Admin;
+  if (id == "ai") return S::Message;
+  if (id == "privacy") return S::Permissions;
+  if (id == "sync") return S::Sync;
+  return S::Page;
+}
 }  // namespace
 
 SettingsWindow::SettingsWindow() {
@@ -403,11 +424,20 @@ void SettingsWindow::SetSchema(Rows rows) {
     if (page.group != group) {
       group = page.group;
       mxc::NavigationViewItemHeader header;
-      header.Content(winrt::box_value(T("settings.group." + group)));
+      mxc::TextBlock caption;
+      caption.Style(Content().as<mx::FrameworkElement>().Resources()
+                        .Lookup(winrt::box_value(L"SidebarGroupCaption")).as<mx::Style>());
+      caption.Text(T("settings.group." + group));
+      header.Content(caption);
+      header.Margin(mx::Thickness{0, items.Size() ? 12.0 : 0.0, 0, 2});
+      mxa::AutomationProperties::SetName(header, caption.Text());
+      mxa::AutomationProperties::SetAutomationId(header, to_wide("settings-group-" + group));
       set_tag(header, group);
       items.Append(header);
     }
     mxc::NavigationViewItem item;
+    item.Icon(mxc::SymbolIcon(sidebar_symbol(page.id)));
+    item.FontSize(14);
     item.Content(winrt::box_value(T("settings.nav." + page.id)));
     set_tag(item, page.id);
     mxa::AutomationProperties::SetAutomationId(item, to_wide("settings-sidebar-" + page.id));
@@ -829,13 +859,15 @@ void SettingsWindow::ApplyLocalization(std::string const& language) {
   for (auto const& entry : SettingsNavigation().MenuItems()) {
     auto const key = tag_key(entry);
     if (auto header = entry.try_as<mxc::NavigationViewItemHeader>()) {
-      header.Content(winrt::box_value(T("settings.group." + key)));
+      auto caption = header.Content().as<mxc::TextBlock>();
+      caption.Text(T("settings.group." + key));
+      mxa::AutomationProperties::SetName(header, caption.Text());
     } else if (auto item = entry.try_as<mxc::NavigationViewItem>()) {
       item.Content(winrt::box_value(T("settings.nav." + key)));
     }
   }
   // Sidebar chrome.
-  SettingsSearch().Header(winrt::box_value(tr("settings.search.label")));
+  mxa::AutomationProperties::SetName(SettingsSearch(), tr("settings.search.label"));
   SettingsSearch().PlaceholderText(tr("settings.search.label"));
   SearchTitle().Text(tr("settings.search.label"));
   // Commands.
