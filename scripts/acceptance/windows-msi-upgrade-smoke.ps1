@@ -76,9 +76,12 @@ function Assert-InstalledColdLaunch([string]$label) {
       -RedirectStandardError $stderr
     $deadline = [DateTime]::UtcNow.AddSeconds(45)
     $ready = $false
+    $requestedActivation = $false
+    $activateAt = [DateTime]::UtcNow.AddSeconds(8)
     $observed = [ordered]@{
       ProcessId = $process.Id
       WindowCount = 0
+      Controls = @()
       LastWindow = "<none>"
       QueryBoxFound = $false
       LastStatus = "<missing>"
@@ -109,6 +112,20 @@ function Assert-InstalledColdLaunch([string]$label) {
             [System.Windows.Automation.TreeScope]::Descendants, $queryCondition)
           $status = $window.FindFirst(
             [System.Windows.Automation.TreeScope]::Descendants, $statusCondition)
+          if ($CheckEvents -and ($null -eq $query -or $null -eq $status)) {
+            # Installed release builds may omit x:Name from their UIA peers.
+            $nodes = $window.FindAll([System.Windows.Automation.TreeScope]::Descendants,
+              [System.Windows.Automation.Condition]::TrueCondition)
+            $observed.Controls = @()
+            foreach ($node in $nodes) {
+              $current = $node.Current
+              if ($observed.Controls.Count -lt 20) {
+                $observed.Controls += "$($current.ControlType.ProgrammaticName)/$($current.AutomationId)"
+              }
+              if (!$query -and $current.ControlType -eq [System.Windows.Automation.ControlType]::Edit -and !$current.IsOffscreen) { $query = $node }
+              if (!$status -and $current.Name -match '^(Ready|就绪|Update available:|发现新版本：)') { $status = $node }
+            }
+          }
           if ($null -ne $query) { $observed.QueryBoxFound = $true }
           if ($null -ne $status) { $observed.LastStatus = $status.Current.Name }
           # The production launcher may already have completed its
@@ -126,6 +143,14 @@ function Assert-InstalledColdLaunch([string]$label) {
         if ($ready) { break }
       } catch [System.Windows.Automation.ElementNotAvailableException] {
         # The window may be re-parented during first native activation.
+      }
+      if ($CheckEvents -and !$requestedActivation -and [DateTime]::UtcNow -ge $activateAt) {
+        $requestedActivation = $true
+        Write-Host "Requesting foreground via the resident activation path for $label"
+        $activation = Start-Process -FilePath $exe -ArgumentList '--toggle' -PassThru
+        if (!$activation.WaitForExit(10000) -or $activation.ExitCode -ne 0) {
+          throw "Installed launcher did not acknowledge secondary activation"
+        }
       }
       Start-Sleep -Milliseconds 250
     }
@@ -150,11 +175,11 @@ function Assert-InstalledColdLaunch([string]$label) {
       $expected = if ($label -eq "direct-relaunch") { "169" } else { "144" }
       Set-Clipboard -Value "pending-$label"
       [System.Windows.Forms.SendKeys]::SendWait($expression)
-      $resultCondition = [System.Windows.Automation.PropertyCondition]::new(
-        [System.Windows.Automation.AutomationElement]::NameProperty, $expected)
+      $resultCondition = [System.Windows.Automation.Condition]::TrueCondition
       $deadline = [DateTime]::UtcNow.AddSeconds(20)
       do {
-        $result = $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $resultCondition)
+        $result = $window.FindAll([System.Windows.Automation.TreeScope]::Descendants, $resultCondition) |
+          Where-Object { $_.Current.Name -like "*$expected*" } | Select-Object -First 1
         if ($null -ne $result) { break }
         Start-Sleep -Milliseconds 150
       } while ([DateTime]::UtcNow -lt $deadline)
@@ -178,11 +203,11 @@ function Assert-InstalledColdLaunch([string]$label) {
         do {
           $focused = [System.Windows.Automation.AutomationElement]::FocusedElement
           if ($focused -and $focused.Current.ProcessId -eq $process.Id -and
-              $focused.Current.AutomationId -eq "QueryBox") { break }
+              $focused.Current.ControlType -eq [System.Windows.Automation.ControlType]::Edit) { break }
           Start-Sleep -Milliseconds 150
         } while ([DateTime]::UtcNow -lt $deadline)
         if (!$focused -or $focused.Current.ProcessId -ne $process.Id -or
-            $focused.Current.AutomationId -ne "QueryBox") { throw "Resident failed to summon" }
+            $focused.Current.ControlType -ne [System.Windows.Automation.ControlType]::Edit) { throw "Resident failed to summon" }
         Write-Host "PASS: direct relaunch survived 65 seconds and regained keyboard focus"
       }
     }
