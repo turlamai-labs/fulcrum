@@ -178,7 +178,7 @@ Run the portable policy test from the repository root with
 `g++ -std=c++17 tests/windows-launcher-policy.cpp -o policy && ./policy`.
 Its monitors and clock are simulated. The packaged Windows acceptance script
 uses another app window, real activation, the global shortcut, UI Automation
-and SendKeys. It records screen count and writes 180, 1 and 0 through the native number box, then checks immediate reset after relaunch. That exercise alone cannot certify
+and SendKeys. It records screen count and writes 180, 1 and 0 through the native number box, checks expiry at one second in the same process and verifies immediate reset after relaunch. That exercise alone cannot certify
 physical monitor transitions.
 
 For a physical three-display run, record build SHA, Windows version, monitor

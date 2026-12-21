@@ -117,6 +117,8 @@
 (test-case "coercion follows the key's own validator"
   ;; The literal first, then the on/off words the wire carries, then a number.
   (check-equal? (settings-coerce 'theme "dark") '(#t . "dark"))
+  (check-equal? (settings-coerce 'clipboard-enabled "0") '(#t . #f))
+  (check-equal? (settings-coerce 'clipboard-enabled "1") '(#t . #t))
   (check-equal? (settings-coerce 'clipboard-enabled "off") '(#t . #f))
   (check-equal? (settings-coerce 'clipboard-retention-days "7") '(#t . 7))
   (check-equal? (settings-coerce 'max-results "9") '(#t . 9))

@@ -722,6 +722,31 @@ try {
             $stored = (Get-Content -Raw -LiteralPath $path | ConvertFrom-Json).'windows-reset-seconds'
             $null -ne $stored -and $stored -eq $seconds
         } -TimeoutSeconds 10)
+        if ($seconds -eq 1) {
+            # Apply in this process with Settings still open.
+            [System.Windows.Forms.SendKeys]::SendWait($summonKeys)
+            [void](Wait-Until 'live interval test has launcher focus' {
+                [FulcrumNative]::GetForegroundWindow() -eq $panel -and $query.Current.HasKeyboardFocus
+            })
+            [System.Windows.Forms.SendKeys]::SendWait('^a')
+            [System.Windows.Forms.SendKeys]::SendWait('21*21')
+            [void](Wait-Until 'live interval has nonempty calculator session' {
+                Find-ByNameFragment (Find-ById $window 'ResultsList') '441'
+            })
+            [System.Windows.Forms.SendKeys]::SendWait($summonKeys)
+            [void](Wait-Until 'live interval panel hidden' { -not [FulcrumNative]::IsWindowVisible($panel) })
+            Start-Sleep -Milliseconds 1250
+            [System.Windows.Forms.SendKeys]::SendWait($summonKeys)
+            [void](Wait-Until 'one-second preference expires the session' {
+                [FulcrumNative]::GetForegroundWindow() -eq $panel -and
+                    $query.Current.HasKeyboardFocus -and
+                    $query.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -eq '' -and
+                    -not (Find-ByNameFragment (Find-ById $window 'ResultsList') '441')
+            } -TimeoutSeconds 5)
+            [System.Windows.Forms.SendKeys]::SendWait('{ESC}')
+            [void](Wait-Until 'hide root after live interval check' { -not [FulcrumNative]::IsWindowVisible($panel) })
+            Write-Output 'e2e: live one-second timeout returned to root'
+        }
     }
     $startupControl = Wait-Until 'native Start at login toggle' {
         Find-ById $settingsWindow 'FulcrumStartAtLogin'
@@ -943,7 +968,7 @@ try {
         warmFileRoot = $warmRoot
         homeFileRoot = [System.IO.Path]::GetPathRoot($fixtureDir)
         screenCount = $screenCount
-        actions = @('blur:external-focus','escape:external','hotkey:same-window-resume','escape:actions-query-hide','settings:persist-180-1-0','session:immediate-root','set:QueryBox=12*12','typed-find:Downloads-file','open-file:foreground-and-repeat','frame:steady-height','press:Enter','about:while-launcher-hidden','about:close-and-reopen','settings:six-native-tabs-and-workflow-editor','settings:commands-editor','command:tile-and-clear','settings:local-login-registry-roundtrip','launch:background-secondary','launch:secondary','quit:acceptance-tray-path','launch:again','resident:65s-hotkey-and-clipboard','msi-rm:query-and-end-session')
+        actions = @('blur:external-focus','escape:external','hotkey:same-window-resume','escape:actions-query-hide','settings:persist-180-1-0','session:timed-root','session:immediate-root','set:QueryBox=12*12','typed-find:Downloads-file','open-file:foreground-and-repeat','frame:steady-height','press:Enter','about:while-launcher-hidden','about:close-and-reopen','settings:six-native-tabs-and-workflow-editor','settings:commands-editor','command:tile-and-clear','settings:local-login-registry-roundtrip','launch:background-secondary','launch:secondary','quit:acceptance-tray-path','launch:again','resident:65s-hotkey-and-clipboard','msi-rm:query-and-end-session')
         assertions = @('no blank startup XAML frame','packaged WinUI window activated','QueryBox exposed through UI Automation','query crossed RVT1 into the embedded backend','native result list contains 144','typed find returns a real Downloads file row from the packaged Windows host','native file open and repeated activation bring the associated application to the foreground','window frame does not change height between calculator and file search','run-action emitted 144 to the native clipboard','tray About is a visible independent versioned window even while the launcher remains hidden','About can close and reopen without exiting the resident app','six native Settings destinations and visible Commands editor','dedicated update window opens independently, Close hides without quitting, and it reopens','native Start at login toggles HKCU Run and restores its prior value','login startup does not summon resident launcher','secondary exited without a phantom process','secondary summons primary','QuitApplication terminated primary normally','relaunch obtained same lease and painted the ready window','Restart Manager shutdown closes the hidden resident process normally')
     } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $output 'interaction-trace.json') -Encoding utf8
 } finally {

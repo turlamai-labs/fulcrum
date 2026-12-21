@@ -324,9 +324,11 @@
   (define valid? (car (spec-ref key)))
   (cond
     [(valid? value) (cons #t value)]
-    [(and (valid? #t) (string? value) (member (string-trim value) '("true" "1" "on")))
+    ;; Numeric settings also accept 0 and 1. Only consume these spellings
+    ;; as booleans if the setting itself accepts that type.
+    [(and (string? value) (member (string-trim value) '("true" "1" "on")) (valid? #t))
      (cons #t #t)]
-    [(and (valid? #f) (string? value) (member (string-trim value) '("false" "0" "off")))
+    [(and (string? value) (member (string-trim value) '("false" "0" "off")) (valid? #f))
      (cons #t #f)]
     [(and (string? value) (string->number (string-trim value)))
      => (lambda (n) (if (valid? n) (cons #t n) (cons #f #f)))]
