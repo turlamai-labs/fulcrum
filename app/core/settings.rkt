@@ -121,6 +121,10 @@
    (list boolean? #t
          "Answer file queries (`find …`) from the launcher; off hides the file surface"
          '(files behavior toggle ()))
+   'file-priority-folders
+   (list (lambda (s) (and (string? s) (<= (string-length s) 4096))) ""
+         "Priority folders for the next file catalog scan"
+         '(files behavior text ()))
    ;; ---- Features / Clipboard ----------------------------------------------
    'clipboard-enabled
    (list boolean? #t
@@ -273,7 +277,7 @@
 (define page-row-order
   '((general language theme hotkey max-results
              no-results-fallback web-search-enabled default-engine windows-display windows-reset-seconds)
-    (files files-in-launcher)
+    (files files-in-launcher file-priority-folders)
     (clipboard clipboard-enabled clipboard-limit clipboard-retention-days
                clipboard-types clipboard-default-action clipboard-mask-sensitive)
     (snippets expansion-enabled)

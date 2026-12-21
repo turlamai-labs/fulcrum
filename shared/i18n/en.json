@@ -269,6 +269,8 @@
   "settings.web-search-enabled": "Web search",
   "settings.hint.web-search-enabled": "Offer bang shortcuts (!g, !d…) and the web fallback row.",
   "settings.hint.default-engine": "The engine the generic web-search row uses.",
+  "settings.file-priority-folders": "Priority folders",
+  "settings.hint.file-priority-folders": "Up to 8 absolute folder paths separated by semicolons. Restart to apply. Windows uses local fixed drives only.",
   "settings.files-in-launcher": "Search files from the launcher",
   "settings.hint.files-in-launcher": "Type find to search your file sources. Off hides file results.",
   "settings.clipboard-enabled": "Clipboard history",

@@ -18,6 +18,21 @@
   (make-parent-directory* path)
   (display-to-file text path #:exists 'truncate))
 
+(test-case "priority folders join the first scan without dropping defaults"
+  (with-temp-tree
+   (lambda (home)
+     (define base (normalize-path home))
+     (define docs (build-path base "Documents"))
+     (define code (build-path base "固件 source"))
+     (define skip (build-path base "node_modules" "nested"))
+     (for-each make-directory* (list docs code skip))
+     (define (roots text)
+       (default-file-catalog-roots #:home base #:os 'unix #:all-roots '()
+                                   #:env (lambda (_) #f) #:priority text))
+     (check-equal? (roots (format " ~a ; relative ; ~a;~a" code skip code))
+                   (list code docs))
+     (check-equal? (roots "//server/share;relative") (list docs)))))
+
 (test-case "default roots are bounded to common folders and OneDrive"
   (with-temp-tree
    (lambda (home)

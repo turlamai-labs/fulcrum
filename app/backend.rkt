@@ -2037,6 +2037,7 @@
                  ;; other platforms contribute none through this call.
                  #:file-catalog-roots
                  (default-file-catalog-roots
+                   #:priority (settings-get manager 'file-priority-folders)
                    #:all-roots (windows-fixed-volume-roots))
                  #:file-catalog-nudge bump-search-revision!))
   (engine-rebuild-index! engine)
