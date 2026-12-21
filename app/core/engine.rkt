@@ -113,7 +113,7 @@
 ;; their hosts do not repaint on a revision nudge.
 (define file-platform-debounce-seconds 0.6)
 
-(struct file-platform-worker (pending thread custodian) #:mutable)
+(struct file-platform-worker (pending active thread custodian) #:mutable)
 
 (define (engine-schedule-file-platform! engine text visible)
   (define request (cons text visible))
@@ -122,10 +122,17 @@
    (lambda ()
      (define worker (unbox (engine-file-platform engine)))
      (cond
-       [worker (set-box! (file-platform-worker-pending worker) request)]
+       [worker
+        ;; The serial worker must not let a slow prefix crawl hold the final
+        ;; filename behind a full PowerShell timeout. Never interrupt a
+        ;; same-text repaint, or another engine's independent search.
+        (define active (file-platform-worker-active worker))
+        (when (and active (not (equal? text (car active))))
+          (semaphore-post (cdr active)))
+        (set-box! (file-platform-worker-pending worker) request)]
        [else
         (define custodian (make-custodian))
-        (define worker (file-platform-worker (box request) #f custodian))
+        (define worker (file-platform-worker (box request) #f #f custodian))
         (set-box! (engine-file-platform engine) worker)
         (set-file-platform-worker-thread!
          worker
@@ -143,20 +150,30 @@
   (define pending (file-platform-worker-pending worker))
   (let loop! ()
     (sleep file-platform-debounce-seconds)
-    (define request (unbox pending))
+    (define cancel (make-semaphore 0))
+    ;; Take and clear the slot together so a concurrent schedule cannot
+    ;; disappear between reading the request and starting the child.
+    (define request
+      (call-with-semaphore
+       (engine-file-catalog-lock engine)
+       (lambda ()
+         (define next (unbox pending))
+         (set-box! pending #f)
+         (set-file-platform-worker-active! worker (and next (cons (car next) cancel)))
+         next)))
     (cond
       [request
        (define text (car request))
        (define visible (cdr request))
-       (set-box! pending #f)
        (with-handlers ([exn:fail? void])
          (define search
-           ((engine-file-platform-search engine)
-            text
-            8
-            #:os (engine-file-search-os engine)
-            #:index-path (engine-file-index-path engine)
-            #:catalog-ready? (engine-catalog-ready? engine)))
+           (parameterize ([current-file-pass-cancel (semaphore-peek-evt cancel)])
+             ((engine-file-platform-search engine)
+              text
+              8
+              #:os (engine-file-search-os engine)
+              #:index-path (engine-file-index-path engine)
+              #:catalog-ready? (engine-catalog-ready? engine))))
          ;; Hits were upserted into the persistent index by the search; a
          ;; nudge makes the host re-run the open query, which now answers
          ;; from the catalog in milliseconds.
@@ -928,11 +945,11 @@
      outcome]))
 
 ;; True once the catalog's scan has finished (the watcher keeps it live
-;; from there): find queries may answer from the catalog alone instead
+;; from there). A partial scan must still query the OS to fill gaps.
+;; Only a complete scan may answer from the catalog alone instead
 ;; of spawning the platform search tool per keystroke.
 (define (engine-catalog-ready? engine)
-  (memq (file-catalog-status-state (engine-file-catalog-status engine))
-        '(ready partial)))
+  (eq? (file-catalog-status-state (engine-file-catalog-status engine)) 'ready))
 
 (define (engine-stop! engine)
   ;; Stop the background platform pass first: its custodian owns the

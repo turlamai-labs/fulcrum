@@ -23,6 +23,7 @@
          "search-normalize.rkt")
 
 (provide (struct-out file-search-result)
+         current-file-pass-cancel
          file-search-available?
          parse-paths
          rank-file-hits
@@ -53,6 +54,8 @@
 ;; painted with its file rows silently missing. Different queries race to
 ;; completion instead — the host's generation guard drops stale responses,
 ;; so cross-query cancellation bought nothing but that breakage.
+;; Only the serial Windows pass supplies an extra cancellation signal.
+(define current-file-pass-cancel (make-parameter never-evt))
 (define active-search-lock (make-semaphore 1))
 ;; Track the newest active claim independently for each query. A single
 ;; slot loses A's handle as soon as B starts, so A / B / A used to leave
@@ -290,7 +293,8 @@
             (lambda ()
               (runner program args
                       #:timeout-ms (if (eq? os 'windows) 9000 3000)
-                      #:cancel-evt (semaphore-peek-evt cancel)))
+                      #:cancel-evt (choice-evt (current-file-pass-cancel)
+                                              (semaphore-peek-evt cancel))))
             (lambda () (release-file-search! query cancel))))
         (cond
           [(eq? output 'cancelled)
@@ -427,13 +431,19 @@
    "if($out.Count -eq 0){try{"
    "$c=New-Object System.Data.OleDb.OleDbConnection(\"Provider=Search.CollatorDSO;Extended Properties='Application=Windows'\");"
    "$c.Open();$cmd=$c.CreateCommand();"
+   ;; Word breakers can split a literal filename such as main.c. Try
+   ;; equality before asking the full-text index to tokenize it.
+   "if($q.Contains('.')){"
+   "$cmd.CommandText=\"SELECT TOP 128 System.ItemUrl FROM SYSTEMINDEX WHERE System.FileName = '$qs' AND SCOPE='file:'\";"
+   "$r=$cmd.ExecuteReader();while($r.Read()){$out+=$r.GetString(0)};$r.Close()"
+   "};if($out.Count -eq 0){"
    "$cmd.CommandText=\"SELECT TOP 128 System.ItemUrl FROM SYSTEMINDEX WHERE CONTAINS(System.FileName,'`\"$qs*`\"') AND SCOPE='file:'\";"
    "$r=$cmd.ExecuteReader();while($r.Read()){$out+=$r.GetString(0)};$r.Close();"
    "if($out.Count -eq 0){"
    "$cmd.CommandText=\"SELECT TOP 128 System.ItemUrl FROM SYSTEMINDEX WHERE FREETEXT(System.FileName,'`\"$qs`\"') AND SCOPE='file:'\";"
    "$r=$cmd.ExecuteReader();while($r.Read()){$out+=$r.GetString(0)};$r.Close()"
    "}"
-   "$c.Close()"
+   "};$c.Close()"
    "}catch{}};"
    ;; Bounded mapped-network tier: explicit find only, and only when the
    ;; known folders and the OS index found nothing. The background catalog
