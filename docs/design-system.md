@@ -34,6 +34,8 @@ Fulcrum uses three first-party native UI stacks: SwiftUI (macOS), WinUI 3 (Windo
 
 Native settings forms retain platform conventions; windowing, blur and tray/menu carriers may vary. Background **legibility** does not: a Linux session without compositor blur must not reveal sharp text or icons behind the result list. Use a >= 98% opaque launcher surface there (light and dark), and verify the actual contrast in front of a busy wallpaper and overlapping application text. Acrylic and vibrancy can remain native on Windows/macOS, but should also favor clear results over translucency. Do not sacrifice keyboard focus, legible contrast, accessibility identifiers or the shared Esc/actions/i18n contract.
 
+Settings exposes the appearance selector once, in General. The title bar has no second theme toggle. Keep a minimum target height of 28 logical pixels for settings switches, the action mode back button and error actions. Native switches may draw smaller inside their target.
+
 ## Verification
 
 Run `raco test tests/`, `raco rivet schema check rivet-schema.json --json` and `raco rivet acceptance --json` on all three platforms against packaged products. Check light/dark themes, scaling, selection/hover contrast (accent-text must hold ≥ 4.5:1 in both themes), localized hints and accessibility. On Linux, additionally exercise X11 and Wayland host activation.

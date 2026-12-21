@@ -46,7 +46,7 @@ function persist(message='Saved to this browser.'){
   if(message)notify(message);
 }
 function notify(message){$('#feedback').textContent=message;clearTimeout(feedbackTimer);feedbackTimer=setTimeout(()=>$('#feedback').textContent='',6000)}
-function applyAppearance(){const t=state.values.theme,themeName=searchSettings.isDark(t)?'Switch to light theme':'Switch to dark theme';document.documentElement.classList.toggle('dark',searchSettings.isDark(t));$('#theme-toggle').setAttribute('aria-label',themeName);$('#theme-toggle').title=themeName;$('#app').style.setProperty('--set-body',state.values.size==='Large'?'18px':'16px');$('#app').style.setProperty('--set-gap',state.values.size==='Compact'?'16px':'24px');$('#app').style.setProperty('--row-space',state.values.size==='Compact'?'12px':'16px')}
+function applyAppearance(){const t=state.values.theme;document.documentElement.classList.toggle('dark',searchSettings.isDark(t));$('#app').style.setProperty('--set-body',state.values.size==='Large'?'18px':'16px');$('#app').style.setProperty('--set-gap',state.values.size==='Compact'?'16px':'24px');$('#app').style.setProperty('--row-space',state.values.size==='Compact'?'12px':'16px')}
 function btn(label,action,id='',cls=''){return `<button type="button" class="button ${cls}" data-action="${action}" ${id?`data-id="${esc(id)}"`:''}>${esc(label)}</button>`}
 function toggle(label,value,attrs=''){return `<button type="button" class="switch" role="switch" aria-label="${esc(label)}" aria-checked="${!!value}" ${attrs}><span></span></button>`}
 function nav(){let group='';$('#settings-nav').innerHTML=pages.map(([id,name,g,i])=>{const heading=g!==group?`<div class="nav-group">${g}</div>`:'';group=g;return heading+`<button type="button" class="nav-item" data-page="${id}" ${current===id&&!query?'aria-current="page"':''}>${icon(i)}<span>${esc(name)}</span></button>`}).join('')}
@@ -133,7 +133,6 @@ dialog.addEventListener('click',e=>{const b=e.target.closest('[data-action]');if
 dialog.addEventListener('submit',e=>e.preventDefault());
 dialog.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.isComposing&&!e.target.matches('textarea,button,input[type=file]')){e.preventDefault();action('save-dialog')}});
 document.addEventListener('keydown',e=>{if(e.isComposing)return;if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='f'&&!dialog.open){e.preventDefault();$('#settings-search').focus();$('#settings-search').select()}if(e.key==='Escape'&&!dialog.open&&query){query='';$('#settings-search').value='';render();$('#settings-search').focus()}});
-$('#theme-toggle').addEventListener('click',()=>{state.values.theme=searchSettings.isDark(state.values.theme)?'Light':'Dark';applyAppearance();persist();if(current==='general')render()});
 searchSettings.systemTheme.addEventListener('change',applyAppearance);
 document.addEventListener('fulcrum-update',()=>window.FulcrumUpdates.render($('.shared-update',content)));
 const requestedPage = searchSettings.params.get('page');

@@ -321,7 +321,7 @@ list row:selected .fulcrum-enter {
   font-size: 12px;
   padding: 1px 6px;
   border-radius: 5px;
-  min-height: 24px;
+  min-height: 28px;
 }
 .fulcrum-mode-title {
   font-size: 12px;
@@ -2789,6 +2789,7 @@ SettingBinding* settings_bind(std::string key, SettingKind kind,
 GtkWidget* settings_add_toggle(GtkWidget* section, char const* label,
                                char const* key, char const* label_key = nullptr) {
   auto* toggle = gtk_switch_new();
+  gtk_widget_set_size_request(toggle, -1, 28);
   auto* binding = settings_bind(key, SettingKind::toggle, toggle);
   g_signal_connect(toggle, "notify::active", G_CALLBACK(on_setting_switch), binding);
   settings_row(section, label, toggle, key, label_key);
@@ -3493,6 +3494,7 @@ void settings_on_nav_toggled(GtkToggleButton* button, gpointer data) {
 // hotkey row.
 void settings_add_startup_row(GtkWidget* section) {
   auto* toggle = gtk_switch_new();
+  gtk_widget_set_size_request(toggle, -1, 28);
   gtk_switch_set_active(GTK_SWITCH(toggle), fulcrum_autostart_enabled());
   gtk_accessible_update_property(GTK_ACCESSIBLE(toggle),
                                  GTK_ACCESSIBLE_PROPERTY_LABEL,
@@ -4140,6 +4142,7 @@ void settings_render_named_list(std::string const& kind,
     gtk_box_append(GTK_BOX(row), text);
     if (!folders) {
       auto* toggle = gtk_switch_new();
+      gtk_widget_set_size_request(toggle, -1, 28);
       gtk_switch_set_active(GTK_SWITCH(toggle), enabled == "on");
       gtk_accessible_update_property(GTK_ACCESSIBLE(toggle),
                                      GTK_ACCESSIBLE_PROPERTY_LABEL, name.c_str(), -1);
@@ -4201,6 +4204,7 @@ void settings_render_plugins(std::vector<std::vector<std::string>> const& items,
     gtk_box_append(GTK_BOX(text), settings_caption(meta));
     gtk_box_append(GTK_BOX(row), text);
     auto* toggle = gtk_switch_new();
+    gtk_widget_set_size_request(toggle, -1, 28);
     gtk_switch_set_active(GTK_SWITCH(toggle),
                           std::find(disabled.begin(), disabled.end(), item[0]) == disabled.end());
     gtk_accessible_update_property(GTK_ACCESSIBLE(toggle),
