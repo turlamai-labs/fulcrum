@@ -297,6 +297,8 @@ try {
     $fixtureName = "fulcrum-typed-find-$PID.txt"
     $fixturePath = Join-Path $fixtureDir $fixtureName
     $warmName = "fulcrum-warm-$PID-$([guid]::NewGuid().ToString('N').Substring(0, 6)) 文档 #1.txt"
+    $sourceDir = Join-Path $fixtureDir ("fc-" + [guid]::NewGuid().ToString("N").Substring(0,8))
+    $sourcePath = Join-Path $sourceDir "main.c"
     $warmCreated = $false
     $warmPath = Join-Path $fixtureDir $warmName
     $initialPanelHeight = $window.Current.BoundingRectangle.Height
@@ -317,6 +319,19 @@ try {
         $stream.Dispose()
         $warmCreated = $true
         Set-Content -LiteralPath $warmPath -Value 'warm activation fixture' -Encoding utf8
+        New-Item -ItemType Directory -Path $sourceDir -ErrorAction Stop | Out-Null
+        Set-Content -LiteralPath $sourcePath -Value 'int main(void) { return 0; }' -Encoding ascii
+        $query.SetFocus()
+        [System.Windows.Forms.SendKeys]::SendWait('^a')
+        [System.Windows.Forms.SendKeys]::SendWait('find main.c')
+        # No retry keystrokes. Require the fixture's own path, not an
+        # unrelated main.c or a query echoed in the search box.
+        [void](Wait-Until 'main.c appears without retyping' {
+            $list = Find-ById $window 'ResultsList'
+            if ($list -and (Find-ByNameFragment $list (Split-Path $sourceDir -Leaf)) -and
+                (Find-ByNameFragment $list 'main.c')) { return $true }
+            return $false
+        } -TimeoutSeconds 30)
         Set-Content -LiteralPath $fixturePath -Value 'packaged search fixture' -Encoding utf8
         $query.SetFocus()
         [System.Windows.Forms.SendKeys]::SendWait('^a')
@@ -400,6 +415,10 @@ try {
         Save-AccessibilitySnapshot $window (Join-Path $output 'file-search-failure-accessibility.json')
         throw
     } finally {
+        Remove-Item -LiteralPath $sourcePath -Force -ErrorAction SilentlyContinue
+        if ([System.IO.Directory]::Exists($sourceDir)) {
+            [System.IO.Directory]::Delete($sourceDir, $false)
+        }
         if ($warmCreated) { Remove-Item -LiteralPath $warmPath -Force -ErrorAction SilentlyContinue }
         Remove-Item -LiteralPath $fixturePath -Force -ErrorAction SilentlyContinue
     }

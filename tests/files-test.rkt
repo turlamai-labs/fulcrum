@@ -12,6 +12,7 @@
          racket/string
          rackunit
          "../app/core/engine.rkt"
+         "../app/core/file-catalog.rkt"
          "../app/core/file-index.rkt"
          "../app/core/files.rkt"
          "../app/core/search-normalize.rkt")
@@ -186,7 +187,8 @@
   (check-true (string-contains? script "GetFolderPath('MyDocuments')"))
   (check-true (string-contains? script "OneDriveConsumer"))
   (check-true (string-contains? script "if($out.Count -eq 0){try{"))
-  (check-true (string-contains? script "SYSTEMINDEX"))
+  (check-true (< (string-find script "System.FileName = '$qs'")
+                 (string-find script "CONTAINS(System.FileName,")))
   (check-true (string-contains? script "CONTAINS(System.FileName,"))
   (check-true (string-contains? script "FREETEXT(System.FileName,"))
   ;; Ready mapped network drives are a bounded explicit-find tier AFTER the
@@ -932,3 +934,63 @@
         (sleep 1)
         (check-equal? (unbox log) '(("report" . #t))))
       (lambda () (engine-stop! engine)))))
+(test-case "Windows find main.c repaints after a cold scan and stays searchable when ready"
+  (define dir (make-temporary-file "fulcrum-cold-~a" 'directory))
+  (define root (build-path dir "project"))
+  (make-directory* (build-path root "src"))
+  (define target (build-path root "src" "main.c"))
+  (display-to-file "int main(void) {}" target)
+  (define progress (make-async-channel))
+  (define engine
+    (make-engine #:clipboard-store #f #:snippet-store #f #:plugin-manager #f
+                 #:file-search-os 'windows
+                 #:file-index-path (build-path dir "index.sqlite")
+                 #:file-catalog-roots (list root)
+                 #:file-catalog-nudge (lambda () (async-channel-put progress 'refresh))))
+  (dynamic-wind
+    void
+    (lambda ()
+      (define (paint)
+        (for/or ([row (in-list (engine-search engine "find main.c"))])
+          (and (equal? "file.open" (car row))
+               (equal? "main.c" (cadr row))
+               (equal? (path->string target) (list-ref row 4)))))
+      (define immediate? (paint))
+      (define deadline (alarm-evt (+ (current-inexact-milliseconds) 10000)))
+      (let loop ([found? immediate?])
+        (unless (and found? (eq? (file-catalog-status-state (engine-file-catalog-status engine)) 'ready))
+          (check-equal? (sync progress deadline) 'refresh "catalog must nudge the open query")
+          (loop (paint))))
+      (check-equal? (file-catalog-status-state (engine-file-catalog-status engine)) 'ready)
+      (check-true (paint)))
+    (lambda () (engine-stop! engine) (delete-directory/files dir))))
+
+(test-case "Windows find main.c need not wait for a stale prefix crawl"
+  (define started (make-semaphore 0))
+  (define refresh (make-semaphore 0))
+  (define hit (cons "main.c" "D:/project/main.c"))
+  (define saved '())
+  (define (search q limit #:os [os 'windows] #:index-path [db #f]
+                  #:catalog-ready? [ready? #f] #:platform-stage? [stage? #t])
+    (cond
+      [(not stage?) (file-search-result saved (if (null? saved) 'deferred 'ok) #f)]
+      [(equal? q "main")
+       (semaphore-post started)
+       (sync (current-file-pass-cancel))
+       (file-search-result '() 'cancelled 'powershell)]
+      [else
+       (set! saved (list hit))
+       (file-search-result saved 'ok 'powershell)]))
+  (define engine
+    (make-engine #:clipboard-store #f #:snippet-store #f #:plugin-manager #f
+                 #:file-search-os 'windows #:file-platform-search search
+                 #:file-catalog-nudge (lambda () (semaphore-post refresh))))
+  (dynamic-wind
+    void
+    (lambda ()
+      (find-rows engine "find main")
+      (check-not-false (sync/timeout 5 started))
+      (find-rows engine "find main.c")
+      (check-not-false (sync/timeout 5 refresh))
+      (check-equal? (car (find-rows engine "find main.c")) "main.c"))
+    (lambda () (engine-stop! engine))))
