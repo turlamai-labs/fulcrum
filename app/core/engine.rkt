@@ -75,7 +75,7 @@
 
 (struct engine
   (apps-index apps-prepared clipboard snippets quicklinks bindings plugins syscmds recents-path recents recents-lock max-results file-index-path file-catalog-roots file-catalog-worker file-catalog-lock file-catalog-nudge file-catalog-live catalog-arm-thread catalog-arm-stop workflows
-   file-search-os file-platform-search file-platform prefs hidden-apps favorites-path favorites)
+   file-search-os file-platform-search file-platform file-last-miss prefs hidden-apps favorites-path favorites)
   #:mutable)
 
 ;; Preferences (#241). The engine holds no settings manager — the backend
@@ -113,6 +113,9 @@
 ;; their hosts do not repaint on a revision nudge.
 (define file-platform-debounce-seconds 0.6)
 
+;; Retain one terminal miss briefly across revision-triggered repaints.
+;; Always check the live catalog first so a newly indexed file wins.
+(struct file-miss (text status until))
 (struct file-platform-worker (pending active thread custodian) #:mutable)
 
 (define (engine-schedule-file-platform! engine text visible)
@@ -121,23 +124,34 @@
    (engine-file-catalog-lock engine)
    (lambda ()
      (define worker (unbox (engine-file-platform engine)))
+     (define last (unbox (engine-file-last-miss engine)))
+     (define active (and worker (file-platform-worker-active worker)))
      (cond
+       [(and last (null? visible) (equal? text (file-miss-text last))
+             (< (current-inexact-monotonic-milliseconds) (file-miss-until last)))
+        (file-miss-status last)]
+       [(and active (equal? text (car active))
+             (not (sync/timeout 0 (semaphore-peek-evt (cdr active)))))
+        'pending]
        [worker
         ;; The serial worker must not let a slow prefix crawl hold the final
         ;; filename behind a full PowerShell timeout. Never interrupt a
         ;; same-text repaint, or another engine's independent search.
-        (define active (file-platform-worker-active worker))
+        (set-box! (engine-file-last-miss engine) #f)
         (when (and active (not (equal? text (car active))))
           (semaphore-post (cdr active)))
-        (set-box! (file-platform-worker-pending worker) request)]
+        (set-box! (file-platform-worker-pending worker) request)
+        'pending]
        [else
         (define custodian (make-custodian))
         (define worker (file-platform-worker (box request) #f #f custodian))
+        (set-box! (engine-file-last-miss engine) #f)
         (set-box! (engine-file-platform engine) worker)
         (set-file-platform-worker-thread!
          worker
          (parameterize ([current-custodian custodian])
-           (thread (lambda () (file-platform-loop! engine worker)))))]))))
+           (thread (lambda () (file-platform-loop! engine worker)))))
+        'pending]))))
 
 (define (engine-stop-file-platform! engine)
   (define worker (unbox (engine-file-platform engine)))
@@ -165,23 +179,32 @@
       [request
        (define text (car request))
        (define visible (cdr request))
-       (with-handlers ([exn:fail? void])
-         (define search
+       (define search
+         (with-handlers ([exn:fail? (lambda (_) (file-search-result '() 'unavailable #f))])
            (parameterize ([current-file-pass-cancel (semaphore-peek-evt cancel)])
              ((engine-file-platform-search engine)
-              text
-              8
-              #:os (engine-file-search-os engine)
+              text 8 #:os (engine-file-search-os engine)
               #:index-path (engine-file-index-path engine)
-              #:catalog-ready? (engine-catalog-ready? engine))))
-         ;; Hits were upserted into the persistent index by the search; a
-         ;; nudge makes the host re-run the open query, which now answers
-         ;; from the catalog in milliseconds.
-         ;; Do not feed a catalog-only answer back into the same search
-         ;; indefinitely through search-revision on thin result pages.
-         (when (and (pair? (file-search-result-hits search))
-                    (not (equal? visible (file-search-result-hits search))))
-           ((engine-file-catalog-nudge engine))))
+              #:catalog-ready? (engine-catalog-ready? engine)))))
+       (define repaint?
+         (call-with-semaphore
+          (engine-file-catalog-lock engine)
+          (lambda ()
+            (set-file-platform-worker-active! worker #f)
+            (define hits (file-search-result-hits search))
+            (cond
+              [(or (not (eq? worker (unbox slot))) (unbox pending)
+                   (sync/timeout 0 (semaphore-peek-evt cancel))) #f]
+              [(and (null? visible) (null? hits))
+               (set-box! (engine-file-last-miss engine)
+                         (file-miss text (file-search-result-status search)
+                                    (+ (current-inexact-monotonic-milliseconds) 3000)))
+               #t]
+              [else (and (pair? hits) (not (equal? hits visible)))]))))
+       ;; Never call into the host under the lock. A completed miss also
+       ;; needs a repaint to replace the pending row with a final answer.
+       (when repaint?
+         (with-handlers ([exn:fail? void]) ((engine-file-catalog-nudge engine))))
        (loop!)]
       [else
        ;; Retire unless a newer request re-armed this worker between the
@@ -1096,12 +1119,22 @@
                ;; page gets the background pass — for text of two
                ;; characters or more; a one-character wildcard crawl over
                ;; mapped drives finds noise and costs seconds of disk.
-               (when (and background?
-                          (>= (string-length text) 2)
-                          (memq (file-search-result-status search) '(ok deferred))
-                          (< (length (file-search-result-hits search)) 8))
-                 (engine-schedule-file-platform! engine text (file-search-result-hits search)))
-               (case (file-search-result-status search)
+               (define status (file-search-result-status search))
+               (define pass
+                 (and background? (>= (string-length text) 2)
+                      (memq status '(ok deferred))
+                      (< (length (file-search-result-hits search)) 8)
+                      (engine-schedule-file-platform! engine text (file-search-result-hits search))))
+               (case (if (eq? status 'deferred)
+                         (case pass
+                           [(pending) 'deferred]
+                           [(#f) 'short]
+                           [else pass])
+                         status)
+                 [(short)
+                  (list (result "noop" "Type another character to search more locations"
+                                "Single-character searches use the local file index only"
+                                "File" "" "doc" "" "Index only" "find file search" 85))]
                  [(ok)
                   (let ([hits (file-search-result-hits search)])
                     (if (null? hits)
@@ -1502,6 +1535,7 @@
           workflow-store
           file-search-os
           file-platform-search
+          (box #f)
           (box #f)
           pref-thunk
           hidden-apps-thunk (favorites-path) (load-favorites)))
