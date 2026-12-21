@@ -54,3 +54,6 @@ jobs:
         shell: pwsh
         run: |
           ./scripts/acceptance/windows-msi-upgrade-smoke.ps1
+      - name: Verify installed 0.19.3 to 0.19.5 events and resident recovery
+        shell: pwsh
+        run: ./scripts/acceptance/windows-msi-upgrade-smoke.ps1 -OldVersion 0.19.3 -NewVersion 0.19.5 -CheckEvents
