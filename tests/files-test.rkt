@@ -841,10 +841,10 @@
       (check-equal? (unbox nudges) 1))
     (lambda () (engine-stop! engine))))
 
-(test-case "Windows catalog miss paints 'still searching' and a quiet pass never nudges"
+(test-case "Windows catalog miss repaints once and stops searching"
   (define log (box '()))
   (define done (make-async-channel 1))
-  (define nudges (box 0))
+  (define nudges (make-async-channel))
   (define engine
     (make-engine #:clipboard-store #f
                  #:snippet-store #f
@@ -852,17 +852,21 @@
                  #:file-search-os 'windows
                  #:file-platform-search (recording-platform-search log done)
                  #:file-catalog-nudge (lambda ()
-                                        (set-box! nudges (add1 (unbox nudges))))))
+                                        (async-channel-put nudges 'refresh))))
   (dynamic-wind
     void
     (lambda ()
         (check-equal? (car (find-rows engine "find nothing-here"))
                       "No matching files yet")
       (check-equal? (sync/timeout 5 done) 'pass)
-      (check-equal? (unbox nudges) 0 "no hits, nothing to repaint")
+      (check-equal? (sync/timeout 5 nudges) 'refresh)
+      (check-equal? (car (find-rows engine "find nothing-here"))
+                    "No matching files in searched locations")
+      (check-false (sync/timeout 1 done) "repaint must not start another crawl")
       ;; One-character wildcards never start the pass.
       (set-box! log '())
-      (find-rows engine "find x")
+      (check-equal? (car (find-rows engine "find x"))
+                    "Type another character to search more locations")
       (check-false (sync/timeout 1.2 done) "one character must not crawl")
       (check-equal? (unbox log) '(("x" . #f))))
     (lambda () (engine-stop! engine))))
@@ -994,3 +998,42 @@
       (check-not-false (sync/timeout 5 refresh))
       (check-equal? (car (find-rows engine "find main.c")) "main.c"))
     (lambda () (engine-stop! engine))))
+
+(test-case "Windows timeout replaces the pending row and a later catalog hit wins"
+  (define refresh (make-semaphore 0))
+  (define saved '())
+  (define (search text limit #:os [os 'windows] #:index-path [db #f] #:catalog-ready? [ready? #f]
+                  #:platform-stage? [stage? #t])
+    (file-search-result saved (cond [stage? 'timeout] [(pair? saved) 'ok] [else 'deferred]) #f))
+  (define e (make-engine #:clipboard-store #f #:snippet-store #f #:plugin-manager #f
+                         #:file-search-os 'windows #:file-platform-search search
+                         #:file-catalog-nudge (lambda () (semaphore-post refresh))))
+  (dynamic-wind void
+    (lambda ()
+      (check-equal? (car (find-rows e "find main.c")) "No matching files yet")
+      (check-not-false (sync/timeout 5 refresh))
+      (check-equal? (car (find-rows e "find main.c")) "File search timed out")
+      (set! saved '(("main.c" . "D:/src/main.c")))
+      (check-equal? (car (find-rows e "find main.c")) "main.c"))
+    (lambda () (engine-stop! e))))
+
+(test-case "a same-query revision during a Windows pass does not queue another crawl"
+  (define started (make-semaphore 0))
+  (define release (make-semaphore 0))
+  (define refresh (make-semaphore 0))
+  (define (search text limit #:os [os 'windows] #:index-path [db #f]
+                  #:catalog-ready? [ready? #f] #:platform-stage? [stage? #t])
+    (when stage? (semaphore-post started) (sync release))
+    (file-search-result '() (if stage? 'ok 'deferred) #f))
+  (define e (make-engine #:clipboard-store #f #:snippet-store #f #:plugin-manager #f
+                         #:file-search-os 'windows #:file-platform-search search
+                         #:file-catalog-nudge (lambda () (semaphore-post refresh))))
+  (dynamic-wind void
+    (lambda ()
+      (find-rows e "find example.c")
+      (check-not-false (sync/timeout 5 started))
+      (find-rows e "find example.c")
+      (semaphore-post release)
+      (check-not-false (sync/timeout 5 refresh))
+      (check-false (sync/timeout 1 started)))
+    (lambda () (engine-stop! e))))

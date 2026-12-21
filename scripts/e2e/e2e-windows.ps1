@@ -323,6 +323,7 @@ try {
         Set-Content -LiteralPath $sourcePath -Value 'int main(void) { return 0; }' -Encoding ascii
         $query.SetFocus()
         [System.Windows.Forms.SendKeys]::SendWait('^a')
+        $sourceTimer = [Diagnostics.Stopwatch]::StartNew()
         [System.Windows.Forms.SendKeys]::SendWait('find main.c')
         # No retry keystrokes. Require the fixture's own path, not an
         # unrelated main.c or a query echoed in the search box.
@@ -332,7 +333,8 @@ try {
                 (Find-ByNameFragment $list 'main.c')) { return $true }
             return $false
         } -TimeoutSeconds 30)
-        Write-Output 'e2e: find main.c matched the fixture without retyping'
+        $sourceTimer.Stop()
+        Write-Output "e2e: find main.c matched the fixture without retyping in $($sourceTimer.ElapsedMilliseconds) ms"
         Set-Content -LiteralPath $fixturePath -Value 'packaged search fixture' -Encoding utf8
         $query.SetFocus()
         [System.Windows.Forms.SendKeys]::SendWait('^a')
@@ -789,7 +791,7 @@ try {
             # A concurrent settings replacement can remove the path after Test-Path.
             try {
                 $stored = (Get-Content -Raw -LiteralPath $path -ErrorAction Stop | ConvertFrom-Json).'windows-reset-seconds'
-            } catch [System.Management.Automation.ItemNotFoundException] {
+            } catch [System.Management.Automation.ItemNotFoundException], [System.IO.FileNotFoundException] {
                 return $false
             }
             $null -ne $stored -and $stored -eq $seconds
