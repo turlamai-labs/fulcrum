@@ -168,7 +168,7 @@ def main():
         aliases = {
             "settings-sidebar-workflows": ("Workflows", "工作流"),
             "workflow-create": ("Create",),
-            "workflow-add-step": ("Add step", "Add Step", "Save"),
+            "workflow-add-step": ("Add step", "Add Step", "Save", "Save step"),
             "workflow-cancel-edit": ("Cancel",),
         }
         def probe():
@@ -217,6 +217,23 @@ def main():
         if not action.doAction(0):
             raise AssertionError(f"native control refused activation: {name}")
 
+    def press_step(index, expression, target):
+        # GtkButton's own label can replace its explicit accessible name.
+        # Resolve only inside the requested persisted row, never by global
+        # button order (especially across pages).
+        def locate():
+            expected = f"{workflow_name} · Step {index} · {expression}"
+            for label in walk(current_settings()):
+                if role(label) != "label" or label.name != expected:
+                    continue
+                for child in children(label.parent):
+                    if role(child) in ("button", "push button") and child.name in target:
+                        return child
+            return None
+        button = wait_for(f"row {index}: {target}", locate)
+        if not button.queryAction().doAction(0):
+            raise AssertionError(f"step {index} refused {target}")
+
     def step_visible(index, expression):
         root = current_settings()
         expected = f"{workflow_name} · Step {index} · {expression}"
@@ -262,12 +279,12 @@ def main():
     enter("workflow-step-expression", "trim")
     press("workflow-add-step")
     verify_step(1, "trim")
-    press("workflow-edit-step-1")
+    press_step(1, "trim", ("Edit", "workflow-edit-step-1"))
     wait_for("loaded trim for editing", lambda: text(control("workflow-step-expression")) == "trim")
     enter("workflow-step-expression", "upper")
     press("workflow-add-step")
     verify_step(1, "upper")
-    press("workflow-edit-step-1")
+    press_step(1, "upper", ("Edit", "workflow-edit-step-1"))
     wait_for("loaded upper for editing", lambda: text(control("workflow-step-expression")) == "upper")
     enter("workflow-step-expression", "lower")
     press("workflow-cancel-edit")
@@ -276,7 +293,7 @@ def main():
     enter("workflow-step-expression", "trim")
     press("workflow-add-step")
     verify_step(2, "trim")
-    press("workflow-move-up-2")
+    press_step(2, "trim", ("↑", "workflow-move-up-2"))
     wait_for("persisted reordered steps", lambda:
         step_visible(1, "trim") and step_visible(2, "upper"))
     (args.output / "interaction-trace.json").write_text(json.dumps({"platform": "linux", "actions": ["summon:activation-handler", "type-via-weston-seat:12*12", "find:localized-file", "live:create-rename-delete", "workflow:create-edit-cancel-reorder"], "assertions": ["packaged GTK4 panel started hidden and was summoned through the global-hotkey activation handoff", "summoned panel remained visible after the focus-loss debounce", "FulcrumQuery held keyboard focus", "XTest input crossed the nested Weston Wayland seat and RVT1 into the embedded backend", "native result list contains 144", "localized Downloads file found", "workflow rows reflect saved edits and order"]}, indent=2), encoding="utf-8")
