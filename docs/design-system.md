@@ -2,19 +2,19 @@
 
 Fulcrum uses three first-party native UI stacks: SwiftUI (macOS), WinUI 3 (Windows), GTK4 (Linux). Visual parity means a consistent interaction grammar, density, hierarchy, typography and accent, not replacing native windows with WebViews. See [cross-platform-interaction.md](cross-platform-interaction.md) for the behavioral contract.
 
-This file is the value baseline for the v2 design language (`design/DESIGN.md` records semantics and decisions; `design/prototype/shared.css` mirrors these values 1:1 in the prototype). Values below override the pre-v2 numbers; hosts converge onto them slice by slice.
+[Shared prototype styles](../design/prototype/shared.css) define the visual values. This checklist maps them to native controls and records platform exceptions.
 
 ## Shared launcher tokens
 
 | Token | Baseline | Implementation |
 | --- | --- | --- |
 | Panel size | 680 × 640 design ceiling, fitted to the pointer monitor's work area (≤ 55% of its width, ≤ 65% of its height; standard desktops keep the full size); up to 12 results | Fixed frame during typing, indexing and overlays; scroll results instead of resizing the window |
-| Search typography | 19 medium | SwiftUI / XAML / GTK CSS |
+| Search typography | 18 medium | SwiftUI / XAML / GTK CSS |
 | Row title | 13 medium | Unified: Windows was 13.5/600, GTK 13/600 — converge to 13 medium |
-| Row subtitle | 11.5 | Mute tier; GTK was 11 — converge to 11.5 |
-| Badge / Enter chip | 10 semibold / 11 semibold | Trailing pill |
-| Hint bar / status line | 11 | Faint tier |
-| AI and detail body | 12.5 | Regular; Windows was 13, GTK used monospace — converge to 12.5 |
+| Row subtitle | 12 | Secondary text |
+| Badge / Enter chip | 12 semibold | Trailing pill |
+| Hint bar / status line | 12 | Wrap status text on narrow panels |
+| AI and detail body | 13 | Regular |
 | Ink | `#1d1d1f` light / `#f2f2f2` dark | Primary text |
 | Mute | ink at 66% | Row subtitles, hints |
 | Faint | ink at 62% light / 52% dark (≥ 4.5:1) | Status line, weakest text |

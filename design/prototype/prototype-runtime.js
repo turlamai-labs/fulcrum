@@ -21,9 +21,10 @@
   function match(selector, pattern, action) { $$(selector).filter(el=>pattern.test(text(el)||el.title||el.getAttribute('aria-label')||'')).forEach(el=>link(el,action)); }
   const go = file => { location.href = file; };
   function nav(selector, mapping) { $$(selector).forEach(el=>{const label=text(el).replace(/\s+/g,' ');const route=Object.entries(mapping).find(([name])=>label.includes(name));if(route)link(el,()=>go(route[1]));}); }
-  function modal(title, body, fields=[], done=null, submit='确认') {
+  const chineseUI = /^zh/i.test(document.documentElement.lang);
+  function modal(title, body, fields=[], done=null, submit=chineseUI?'确认':'Confirm') {
     const trigger=document.activeElement;const dialog=document.createElement('dialog');dialog.className='proto-dialog';dialog.setAttribute('aria-label',title);
-    dialog.innerHTML=`<form><h2>${esc(title)}</h2><p>${esc(body)}</p>${fields.map(f=>`<label>${esc(f.label)}${f.options?`<select name="${esc(f.name)}">${f.options.map(v=>`<option${v===f.value?' selected':''}>${esc(v)}</option>`).join('')}</select>`:f.type==='textarea'?`<textarea name="${esc(f.name)}" ${f.required?'required':''}>${esc(f.value||'')}</textarea>`:`<input name="${esc(f.name)}" type="${esc(f.type||'text')}" value="${esc(f.value||'')}" ${f.required?'required':''} ${f.min!==undefined?`min="${f.min}"`:''} ${f.max!==undefined?`max="${f.max}"`:''} autocomplete="off">`}</label>`).join('')}<div class="proto-actions"><button type="button" data-close autofocus>${done?'取消':'关闭'}</button>${done?`<button type="submit">${esc(submit)}</button>`:''}</div></form>`;
+    dialog.innerHTML=`<form><h2>${esc(title)}</h2><p>${esc(body)}</p>${fields.map(f=>`<label>${esc(f.label)}${f.options?`<select name="${esc(f.name)}">${f.options.map(v=>`<option${v===f.value?' selected':''}>${esc(v)}</option>`).join('')}</select>`:f.type==='textarea'?`<textarea name="${esc(f.name)}" ${f.required?'required':''}>${esc(f.value||'')}</textarea>`:`<input name="${esc(f.name)}" type="${esc(f.type||'text')}" value="${esc(f.value||'')}" ${f.required?'required':''} ${f.min!==undefined?`min="${f.min}"`:''} ${f.max!==undefined?`max="${f.max}"`:''} autocomplete="off">`}</label>`).join('')}<div class="proto-actions"><button type="button" data-close autofocus>${chineseUI?(done?'取消':'关闭'):(done?'Cancel':'Close')}</button>${done?`<button type="submit">${esc(submit)}</button>`:''}</div></form>`;
     document.body.append(dialog);$('[data-close]',dialog).onclick=()=>dialog.close();$('form',dialog).onsubmit=e=>{e.preventDefault();const data=Object.fromEntries(new FormData(e.target));if(done?.(data)===false)return;dialog.close()};dialog.onclose=()=>{dialog.remove();if(trigger?.isConnected)trigger.focus()};dialog.showModal();return dialog;
   }
   function download(name, contents, type='application/json'){const url=URL.createObjectURL(new Blob([contents],{type})),a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}
@@ -63,6 +64,6 @@
     const observer = new MutationObserver(paintTheme);
     scopes.forEach(el => el && observer.observe(el, {attributes: true, attributeFilter: ['class']}));
   }
-  $$('button').forEach(b=>{if(!text(b)&&!b.getAttribute('aria-label'))b.setAttribute('aria-label',b.title||'操作')});
+  $$('button').forEach(b=>{if(!text(b)&&!b.getAttribute('aria-label'))b.setAttribute('aria-label',b.title||(chineseUI?'操作':'Action'))});
   window.Prototype={$, $$, text, esc, read, save, status, link, match, go, nav, modal, download, copy, choices, switches};
 })();

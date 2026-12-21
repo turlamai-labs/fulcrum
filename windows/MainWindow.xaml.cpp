@@ -564,7 +564,7 @@ RowContent build_row_content(
   fill_highlighted(title, to_wide(row.title), meta_ranges(row.meta, 't'),
                    theme);
   mxc::TextBlock subtitle_label;
-  subtitle_label.FontSize(11.5);
+  subtitle_label.FontSize(12);
   subtitle_label.Opacity(0.66);
   subtitle_label.TextTrimming(mx::TextTrimming::CharacterEllipsis);
   subtitle_label.MaxLines(1);
@@ -584,21 +584,21 @@ RowContent build_row_content(
   if (meta_sensitive(row.meta)) {
     // Masked credential row (design v2 invariant 9): the raw text never
     // reached the wire; the badge names the mask.
-    auto sensitive = make_chip(sensitive_label, 10, theme);
+    auto sensitive = make_chip(sensitive_label, 12, theme);
     sensitive.Margin({0, 0, 8, 0});
     mx::Controls::Grid::SetColumn(sensitive, 2);
     root.Children().Append(sensitive);
   }
 
   if (!row.badge.empty()) {
-    auto badge = make_chip(to_wide(row.badge), 10, theme);
+    auto badge = make_chip(to_wide(row.badge), 12, theme);
     badge.Margin({0, 0, 8, 0});
     mx::Controls::Grid::SetColumn(badge, 3);
     root.Children().Append(badge);
   }
 
   // ↵ affordance: only the selected row shows it (UpdateEnterChips).
-  auto enter_chip = make_chip(L"\u21B5", 11, theme);
+  auto enter_chip = make_chip(L"\u21B5", 12, theme);
   enter_chip.Visibility(mx::Visibility::Collapsed);
   mx::Controls::Grid::SetColumn(enter_chip, 4);
   root.Children().Append(enter_chip);

@@ -174,6 +174,7 @@ kbd {
   border-bottom: 1px solid var(--hairline); background: rgba(0,0,0,.02);
 }
 .modebar .back {
+  min-height: 28px;
   display: inline-flex; align-items: center; gap: 4px; font: inherit; font-size: 12px;
   color: var(--mute); background: transparent; border: 1px solid var(--line);
   border-radius: 5px; padding: 1px 6px 1px 4px; cursor: default;
@@ -202,6 +203,7 @@ kbd {
 .empty .eb { font-size: 13px; color: var(--mute); max-width: 420px; line-height: 1.5; }
 .empty .ea { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; margin-top: 4px; }
 .eact {
+  min-height: 28px;
   font: inherit; font-size: 12px; font-weight: 600; color: var(--accent-text);
   background: var(--badge); border: none; border-radius: 6px; padding: 4px 10px; cursor: default;
 }
