@@ -223,7 +223,8 @@
                 (string-ci<? (cdr (vector-ref a 1))
                              (cdr (vector-ref b 1)))
                 (> a-score b-score)))))
-  (take-min (map (lambda (entry) (vector-ref entry 1)) sorted) limit))
+  (define ranked (map (lambda (entry) (vector-ref entry 1)) sorted))
+  (take-min (spread-exact-drive-hits (string-trim query) ranked) limit))
 
 ;; Keep "no matches", "no tool", and "tool timed out" distinct. The old
 ;; list-only API collapsed all three to '(), which made stock Ubuntu's slow
