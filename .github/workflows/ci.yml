@@ -76,6 +76,10 @@ jobs:
         run: |
           racket -e '(dynamic-require (quote db) #f)' || raco pkg install --auto --no-docs db-lib
           raco pkg install --auto --no-docs 'https://github.com/turlamai/rivet.git#${{ env.RIVET_PIN }}'
+          # Agent entry point: mcp-stdio serves the Keel operation table
+          # (keel itself already comes with Rivet). The catalog mirrors git
+          # main with a delay, so install from the repository.
+          raco pkg install --auto --no-docs https://github.com/turlamai/mcp-stdio.git
         shell: bash
       - name: Schema baseline is compatible
         run: raco rivet schema check rivet-schema.json --json
@@ -103,7 +107,7 @@ jobs:
           for module in app/core/*.rkt; do
             raco make "$module"
           done
-          raco make app/update.rkt app/backend.rkt
+          raco make app/update.rkt app/backend.rkt app/agent/operations.rkt
         shell: bash
       - name: Gallery data is fresh
         run: racket scripts/gen-gallery.rkt --check
