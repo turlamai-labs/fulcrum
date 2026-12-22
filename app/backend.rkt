@@ -77,7 +77,11 @@
          refresh-app-index-if-stale!
          rebuild-app-index!
          refresh-extra-app-roots!
-         run-action)
+         run-action
+         ;; Read-only RPC bodies for the agent operation table (app/agent/
+         ;; operations.rkt); the table is the only agent entry point.
+         (rename-out [search backend-search]
+                     [clipboard-history backend-clipboard-history]))
 
 ;; Staged and packaged apps carry the true version in rivet-app-info.rktd
 ;; (written by `raco rivet build`). Headless tests have no stage, so fall
