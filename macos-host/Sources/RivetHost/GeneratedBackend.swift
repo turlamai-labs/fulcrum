@@ -7,8 +7,8 @@ public enum RivetGeneratedConfig {
     public static let moduleName = "backend"
     public static let entryName = "start"
     public static let displayName = "Fulcrum"
-    public static let version = "0.19.5"
-    public static let build: Int64 = 37
+    public static let version = "0.20.0"
+    public static let build: Int64 = 38
     public static let identifier = "site.jrtx.fulcrum"
     public static let releaseChannel = "stable"
 }

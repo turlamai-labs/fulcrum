@@ -6,6 +6,15 @@ independently per platform packaging run.
 
 ## [Unreleased]
 
+## [0.20.0] - 2026-12-22
+
+- Pin applications and commands to Home, reorder them from the actions menu, and remove unavailable favorites.
+- Edit and reorder local workflow steps on macOS, Windows and Linux.
+- Prioritize project folders in File Search. Filter indexed files with literal, glob, restricted regex, extension, directory and exclusion filters.
+- Show exact filename matches across Windows drives before repeats. Refresh results as indexing progresses, cancel superseded queries and report timeouts. Initial searches can still take longer while the catalog is being built.
+- Improve Windows settings navigation, launcher session recovery and activation of files in existing windows.
+- Update Linux search results after file changes and improve native keyboard interactions.
+
 ## [0.19.5] - 2026-12-17
 
 This version supersedes the unpublished v0.19.4 tag, whose Intel macOS
