@@ -23,6 +23,7 @@ macOS SwiftUI、Windows WinUI 3 和 Linux GTK4 原生宿主。
 ## 结构
 
 - `app/` — 后端入口、搜索引擎、存储、插件和更新逻辑
+- `app/agent/operations.rkt` — agent 入口（MCP）：Keel 操作表，只读操作；`scripts/mcp/server.rkt` 用 mcp-stdio 把它变成 stdio MCP 服务。新增 agent 可调用的能力先加进操作表，不在 server 脚本里手写工具
 - `tests/` — Racket 单元、集成与 RVT1 wire tests
 - `macos-host/`、`windows/`、`linux/` — 三个平台的第一方原生宿主
 - `shared/i18n/` — 跨宿主文案单源；`gallery/` — 第一方插件清单
@@ -48,6 +49,8 @@ raco rivet acceptance --json
   文档和验收清单中明确记录真实的平台边界。
 - 宿主只负责系统集成和原生渲染，搜索、排序、存储、插件、AI 与更新状态
   属于 Racket 后端；不得在某个平台复制一套业务逻辑来绕过 RVT1。
+- agent 入口（MCP）与三个宿主一样只是后端的客户端：入口面 = `app/agent/operations.rkt`
+  的操作表，写操作在 FPP2 权限阶梯落地前不开放；只读工具不得绕过敏感行遮罩。
 - UI 自动化依赖稳定的 accessibility / automation 标识。改文案或布局时不应
   删除这些标识；新增关键交互时同步扩展 `scripts/e2e/`。
 - 测试必须验证可观察结果。默认验收场景通过原生查询框提交 `12*12`，并确认

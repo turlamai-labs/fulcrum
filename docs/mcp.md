@@ -1,9 +1,10 @@
 # MCP — Fulcrum's side of the fence (design note)
 
-**Status: decision recorded + spike proven.** This note answers #55: which
+**Status: v1 read-only server in place.** This note answers #55: which
 side of the MCP fence Fulcrum stands on, in what order, and why. The
-hello-world spike lives in [`scripts/mcp/`](../scripts/mcp/) and runs
-end-to-end against the real embedded backend.
+server is [`scripts/mcp/server.rkt`](../scripts/mcp/server.rkt); its
+contract lives in [`app/agent/operations.rkt`](../app/agent/operations.rkt)
+and is checked by `tests/agent-operations-test.rkt`.
 
 ## The decision, in one paragraph
 
@@ -34,30 +35,40 @@ local processes only, consistent with the no-cloud contract.
   timeout, crash isolation) and the permission model should be the FPP2
   machinery, reused — not a parallel stack.
 
-## What the spike proves
+## What the server exposes
 
-`scripts/mcp/spike-server.rkt` is a stdio MCP server that embeds the same
-backend module the native hosts embed (the wire-test initialization order:
-settings manager → stores → engine → index rebuild), speaks newline-framed
-JSON-RPC 2.0, and exposes exactly two **read-only** tools:
+`app/agent/operations.rkt` declares Fulcrum's agent-facing contract as a
+Keel operation table over the same backend the native hosts drive. Every
+operation has a name, typed parameters, a typed result and a permission
+level; Keel validates arguments before the handler runs and the result
+after it. The same table feeds the MCP server (`scripts/mcp/server.rkt`,
+generated through the family library `mcp-stdio`) and would feed a CLI
+through `keel/cli`, so the two entry points cannot drift apart.
 
-- `fulcrum_search` — one ranked search over the launcher engine (apps,
-  clipboard, snippets, quicklinks, calculator, inline conversions);
-- `fulcrum_clipboard_history` — the on-device clipboard history, optionally
-  filtered.
+Slice 1 exposes exactly two **read-only** operations:
 
-`scripts/mcp/spike-demo.rkt` spawns the server as a real subprocess and
-drives initialize → tools/list → tools/call end-to-end, asserting the
-product's own acceptance scenario (`12*12` → `144`), an honest empty-history
-answer, and that an unknown/action-shaped tool name fails closed as an MCP
-tool error rather than reaching any action RPC. It passed on macOS (2026-10-22);
-the server is platform-neutral Racket — the same file runs wherever `racket`
-runs.
+- `search` — one ranked search over the launcher engine (apps, clipboard,
+  snippets, quicklinks, calculator, inline conversions), returned as `Row`
+  records (id, title, subtitle, kind, arg, icon, hint, badge — the same
+  eight columns the native panel renders);
+- `clipboard-history` — the on-device clipboard history, optionally
+  filtered, with sensitive rows masked exactly as in the native panel.
+
+`tests/agent-operations-test.rkt` drives the table directly and then runs
+the real MCP handshake over pipes (initialize → tools/list → tools/call),
+asserting the product's acceptance scenario (`12*12` → `144`), that a
+wrongly typed argument fails as `invalid-args` before reaching the engine,
+and that a backend write RPC (`run-action`) is not an MCP tool and fails
+at the protocol level.
+
+Not yet done (see #308): shipping the server inside the release bundle, a
+settings toggle, and the single-writer rule for data files when the
+desktop app and the MCP server run at the same time.
 
 ## Threat model
 
 **Prompt injection via tool results.** Any tool output is untrusted text.
-The spike's defense is structural: external agents get read-only tools, and
+The server's defense is structural: external agents get read-only tools, and
 the AI surface renders answers as rows a human explicitly selects. The rule
 for every future write path: *tool-derived text is data, never an action
 selection*. No auto-chaining from a tool result to `run-action` — an agent
@@ -89,17 +100,18 @@ explicitly-granted `fulcrum_get_row` — not in v1.
   tool declaration maps onto the permission ladder (`network:`-style scopes,
   displayed at install, enforced when the proxy stage lands). Nothing in
   FPP1/FPP2 changes meaning.
-- **Server direction = the backend behind a dialect shim.** The spike is the
-  production shape: MCP stdio in, RVT1 calls against the embedded backend —
-  no business logic outside `app/`. Productizing means shipping the shim in
-  the app bundle, a settings page (enable + tool allowlist), and reading the
-  data dir of the *installed* app.
+- **Server direction = the backend behind a dialect shim.** The server is the
+  production shape: MCP stdio in, calls against the operation table over the
+  embedded backend — no business logic outside `app/`. What remains for the
+  release is shipping the server in the app bundle, a settings page (enable +
+  tool allowlist), and the single-writer rule against the running desktop
+  app's data files.
 
 ## Roadmap
 
-1. **v1 (read-only server)** — productize the spike as `fulcrum-mcp`:
-   shipped shim, settings toggle, the two tools above, docs. No action RPC
-   reachable.
+1. **v1 (read-only server)** — the operation table and the generated
+   server are done (#308 slice 1). Remaining: shipped in the app bundle,
+   settings toggle, docs. No action RPC reachable.
 2. **v2 (action server)** — `fulcrum_run` behind the off-by-default grant +
    per-tool allowlist + a user-confirmation badge on every agent-initiated
    action; audit log of agent-initiated runs.

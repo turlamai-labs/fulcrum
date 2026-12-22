@@ -6,6 +6,14 @@ independently per platform packaging run.
 
 ## [Unreleased]
 
+### Added
+
+- Agent entry point: Fulcrum's backend is exposed through a Keel operation
+  table (`app/agent/operations.rkt`) with the read-only operations `search`
+  and `clipboard-history`, and `scripts/mcp/server.rkt` serves that table as
+  a stdio MCP server through mcp-stdio. Keel validates arguments and
+  results; the backend's write RPCs are not reachable (#308).
+
 ## [0.19.5] - 2026-12-17
 
 This version supersedes the unpublished v0.19.4 tag, whose Intel macOS
