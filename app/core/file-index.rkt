@@ -434,6 +434,27 @@
 (define (row->hit row)
   (cons (vector-ref row 0) (vector-ref row 1)))
 
+;; A full prefix page can end in the middle of one drive's main.c rows.
+;; Seek to the next letter on the existing (folded_name,path) B-tree.
+;; No filesystem probes, DISTINCT scan or per-drive full-table sorts.
+(define (drive-representatives connection q)
+  (define seek
+    (prepare connection
+             (string-append
+              "SELECT name,path FROM files WHERE folded_name=? AND path>=? AND path<? "
+              "ORDER BY path LIMIT 1")))
+  (define (range-hits start end)
+    (let loop ([letter start])
+      (define row
+        (and (char<=? letter end)
+             (query-maybe-row connection seek q (string letter #\:)
+                              (string end #\;))))
+      (if row
+          (cons (row->hit row)
+                (loop (integer->char (add1 (char->integer (string-ref (vector-ref row 1) 0))))))
+          '())))
+  (append (range-hits #\A #\Z) (range-hits #\a #\z)))
+
 (define (file-index-search/status path query [limit 8])
   (define q (fold (string-trim query)))
   (cond
@@ -473,14 +494,21 @@
              q upper (min limit max-candidates)))
           ;; The prefix range is already sorted by folded_name, so literal
           ;; full-name matches occur first. Promote them before the stem
-          ;; tier without another SQL statement or a wider candidate scan.
+          ;; tier before sampling any drives hidden by the prefix limit.
           ;; Otherwise report.txt.bak can displace report.txt at limit 1.
           (define exact-rows
             (filter (lambda (row) (string=? (fold (vector-ref row 0)) q))
                     prefix-rows))
+          (define exact-hits
+            (if (and (= (length exact-rows) (min limit max-candidates))
+                     (for/or ([row (in-list exact-rows)])
+                       (windows-path-form? (vector-ref row 1))))
+                (spread-exact-drive-hits
+                 q (append (map row->hit exact-rows) (drive-representatives connection q)))
+                (map row->hit exact-rows)))
           (define base-hits
             (remove-duplicates
-             (append (map row->hit exact-rows)
+             (append exact-hits
                      (map row->hit stem-rows)
                      (map row->hit prefix-rows)
                      (map row->hit pinyin-rows))

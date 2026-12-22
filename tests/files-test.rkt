@@ -1037,3 +1037,39 @@
       (check-not-false (sync/timeout 5 refresh))
       (check-false (sync/timeout 1 started)))
     (lambda () (engine-stop! e))))
+
+(test-case "find main.c includes other drives even beyond a full C: candidate window"
+  (define dir (make-temporary-file "drive-fair-~a" 'directory))
+  (define db (build-path dir "catalog.sqlite"))
+  (define local
+    (for/list ([i (in-range 320)])
+      (cons "main.c" (format "C:\\src~a\\main.c" i))))
+  (define project '("MAIN.C" . "D:\\固件\\src\\module\\MAIN.C"))
+  (define third '("main.c" . "z:\\proj\\src\\main.c"))
+  (define files (append local (list project third)))
+  (dynamic-wind void
+    (lambda ()
+      (check-true (file-index-upsert-hits! db files))
+      (define candidates (file-index-search db "main.c" 256))
+      (check-equal? (length candidates) 256)
+      (check-not-false (member project candidates))
+      (check-not-false (member third candidates))
+      (define answer
+        (file-search/status "MAIN.C" 8 #:os 'windows #:index-path db #:platform-stage? #f))
+      (define hits (file-search-result-hits answer))
+      (check-equal? (length hits) 8)
+      (check-not-false (member project hits))
+      (check-not-false (member third hits))
+      (check-equal? (length (remove-duplicates hits)) 8))
+    (lambda () (delete-directory/files dir))))
+
+(test-case "page selection reserves one exact filename per drive before duplicates"
+  (define c1 '("main.c" . "C:\\a\\main.c"))
+  (define c2 '("main.c" . "C:\\b\\main.c"))
+  (define d '("MAIN.C" . "d:\\deep\\tree\\src\\MAIN.C"))
+  (define backup '("main.c.old" . "E:\\main.c.old"))
+  (define hits (list c2 d backup c1))
+  (check-equal? (rank-file-hits "main.c" hits 2) (list c1 d))
+  (check-equal? (rank-file-hits "main.c" hits 1) (list c1))
+  (check-equal? (rank-file-hits "main.c" hits 0) '())
+  (check-equal? (rank-file-hits "main.c" hits 4) (list c1 d c2 backup)))

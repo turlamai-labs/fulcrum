@@ -348,6 +348,7 @@ try {
     $warmName = "fulcrum-warm-$PID-$([guid]::NewGuid().ToString('N').Substring(0, 6)) 文档 #1.txt"
     $sourceDir = Join-Path $fixtureDir ("fc-" + [guid]::NewGuid().ToString("N").Substring(0,8))
     $sourcePath = Join-Path $sourceDir "main.c"
+    $secondSourceDir = $null
     $warmCreated = $false
     $warmPath = Join-Path $fixtureDir $warmName
     $initialPanelHeight = $window.Current.BoundingRectangle.Height
@@ -360,7 +361,13 @@ try {
                 $_.DriveType -eq 'Fixed' -and $_.IsReady -and
                 $_.Name -ne [System.IO.Path]::GetPathRoot($fixtureDir)
             } | Select-Object -First 1
-            if ($other) { $warmPath = Join-Path $other.Name $warmName }
+            if ($other) {
+                $warmPath = Join-Path $other.Name $warmName
+                $probe = Join-Path $other.Name ("fc-peer-" + [guid]::NewGuid().ToString("N"))
+                New-Item -ItemType Directory -Path $probe -ErrorAction Stop | Out-Null
+                $secondSourceDir = $probe
+                Set-Content -LiteralPath (Join-Path $probe 'main.c') -Value 'int peer;' -Encoding ascii
+            }
         }
         $warmRoot = [System.IO.Path]::GetPathRoot($warmPath)
         Write-Output "e2e: warm file root $warmRoot, home root $([System.IO.Path]::GetPathRoot($fixtureDir))"
@@ -383,6 +390,16 @@ try {
             return $false
         } -TimeoutSeconds 30)
         $sourceTimer.Stop()
+        if ($secondSourceDir) {
+            # Require both unique parent names in the same live result list.
+            # Do not issue a second query while the catalog is catching up.
+            [void](Wait-Until 'both volumes visible for find main.c' {
+                $list = Find-ById $window 'ResultsList'
+                $list -and (Find-ByNameFragment $list (Split-Path $sourceDir -Leaf)) -and
+                    (Find-ByNameFragment $list (Split-Path $secondSourceDir -Leaf))
+            } -TimeoutSeconds 75)
+            Write-Output "e2e: main.c simultaneous matches on home volume and $warmRoot"
+        }
         Write-Output "e2e: find main.c matched the fixture without retyping in $($sourceTimer.ElapsedMilliseconds) ms"
         Set-Content -LiteralPath $fixturePath -Value 'packaged search fixture' -Encoding utf8
         $query.SetFocus()
@@ -470,6 +487,10 @@ try {
         Remove-Item -LiteralPath $sourcePath -Force -ErrorAction SilentlyContinue
         if ([System.IO.Directory]::Exists($sourceDir)) {
             [System.IO.Directory]::Delete($sourceDir, $false)
+        }
+        if ($secondSourceDir) {
+            Remove-Item -LiteralPath (Join-Path $secondSourceDir 'main.c') -Force -ErrorAction SilentlyContinue
+            [System.IO.Directory]::Delete($secondSourceDir, $false)
         }
         if ($warmCreated) { Remove-Item -LiteralPath $warmPath -Force -ErrorAction SilentlyContinue }
         Remove-Item -LiteralPath $fixturePath -Force -ErrorAction SilentlyContinue

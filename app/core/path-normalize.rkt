@@ -12,7 +12,8 @@
 
 (require racket/string)
 
-(provide windows-path-form?
+(provide spread-exact-drive-hits
+         windows-path-form?
          normalize-file-path
          file-path-key)
 
@@ -34,3 +35,23 @@
   (if (windows-path-form? path)
       (string-foldcase path)
       path))
+;; Apply before BOTH limits (catalog candidates and visible rows). Only
+;; repeated Windows exact matches compete for representation. Preserve the
+;; existing score order within each group and leave other queries alone.
+(define (spread-exact-drive-hits query hits)
+  (define seen (make-hash))
+  (define first '())
+  (define rest '())
+  (for ([hit (in-list hits)])
+    (define path (cdr hit))
+    (define drive (and (string-ci=? query (car hit))
+                       (regexp-match? #px"^[A-Za-z]:[/\\\\]" path)
+                       (char-upcase (string-ref path 0))))
+    (cond
+      [(and drive (not (hash-ref seen drive #f)))
+       (hash-set! seen drive #t)
+       (set! first (cons hit first))]
+      [else (set! rest (cons hit rest))]))
+  (if (< (hash-count seen) 2)
+      hits
+      (append (reverse first) (reverse rest))))
