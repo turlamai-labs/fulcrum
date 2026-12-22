@@ -31,8 +31,7 @@
  #:no-docs #t
  (format "https://github.com/turlamai/rivet.git#~a" rivet-pin))
 
-;; The agent entry point is generated from a Keel operation table served
-;; through mcp-stdio. Both track git main; the package catalog lags behind,
-;; so install from the repositories.
-(pkg-install-command #:auto #t #:no-docs #t "https://github.com/turlamai/keel.git")
+;; The agent entry point is generated from a Keel operation table (keel
+;; already arrives with Rivet) and served through mcp-stdio. The package
+;; catalog mirrors git main with a delay, so install from the repository.
 (pkg-install-command #:auto #t #:no-docs #t "https://github.com/turlamai/mcp-stdio.git")

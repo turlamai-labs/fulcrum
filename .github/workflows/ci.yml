@@ -76,9 +76,9 @@ jobs:
         run: |
           racket -e '(dynamic-require (quote db) #f)' || raco pkg install --auto --no-docs db-lib
           raco pkg install --auto --no-docs 'https://github.com/turlamai/rivet.git#${{ env.RIVET_PIN }}'
-          # Agent entry point: operation table (keel) served through
-          # mcp-stdio. Both track git main; the catalog lags behind.
-          raco pkg install --auto --no-docs https://github.com/turlamai/keel.git
+          # Agent entry point: mcp-stdio serves the Keel operation table
+          # (keel itself already comes with Rivet). The catalog mirrors git
+          # main with a delay, so install from the repository.
           raco pkg install --auto --no-docs https://github.com/turlamai/mcp-stdio.git
         shell: bash
       - name: Schema baseline is compatible
