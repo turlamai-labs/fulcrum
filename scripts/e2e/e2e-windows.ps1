@@ -12,6 +12,12 @@ using System;
 using System.Runtime.InteropServices;
 using System.Text;
 public static class FulcrumNative {
+    [DllImport("user32.dll")]
+    public static extern uint GetDpiForWindow(IntPtr hwnd);
+    [DllImport("user32.dll")]
+    public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
+    [DllImport("user32.dll")]
+    public static extern bool MoveWindow(IntPtr hwnd, int x, int y, int width, int height, bool repaint);
     [DllImport("user32.dll", SetLastError = true)]
     public static extern bool PostMessage(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam);
     [DllImport("user32.dll")]
@@ -89,6 +95,64 @@ function Find-ById {
         [System.Windows.Automation.AutomationElement]::AutomationIdProperty,
         $AutomationId)
     $Root.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $condition)
+}
+
+function Assert-UpdateLayout($Window, $Attempt) {
+    $handle = [IntPtr]::new([int64]$Window.Current.NativeWindowHandle)
+    # UI Automation returns physical pixels. Read the work area in the same units.
+    $previous = [FulcrumNative]::SetThreadDpiAwarenessContext([IntPtr]::new(-4))
+    try {
+        $work = [System.Windows.Forms.Screen]::FromHandle($handle).WorkingArea
+        $bounds = $Window.Current.BoundingRectangle
+        $scale = [FulcrumNative]::GetDpiForWindow($handle) / 96.0
+        $dx = ($bounds.Left + $bounds.Right - $work.Left - $work.Right) / 2
+        $dy = ($bounds.Top + $bounds.Bottom - $work.Top - $work.Bottom) / 2
+        if ([Math]::Abs($dx) -gt 2 -or [Math]::Abs($dy) -gt 2 -or
+            $bounds.Width -gt $work.Width -or $bounds.Height -gt $work.Height -or
+            $bounds.Width -lt [Math]::Min(480 * $scale, $work.Width - 32 * $scale) -or
+            $bounds.Height -lt [Math]::Min(272 * $scale, $work.Height - 32 * $scale)) {
+            throw "Update window $bounds is not fitted and centered in $work at scale $scale"
+        }
+        $body = Find-ById $Window 'fulcrum-update-body'
+        $close = Find-ById $Window 'fulcrum-update-close'
+        $actions = @($close)
+        if ($Attempt -eq 2) {
+            $actions += Find-ById $Window 'fulcrum-update-retry'
+            $scroll = $body.GetCurrentPattern([System.Windows.Automation.ScrollPattern]::Pattern)
+            if (-not $scroll.Current.VerticallyScrollable) { throw 'Long update error cannot scroll' }
+            $scroll.SetScrollPercent(-1, 100)
+            [void](Wait-Until 'scroll to the end of update error' {
+                $scroll.Current.VerticalScrollPercent -gt 95
+            } -TimeoutSeconds 5)
+        }
+        foreach ($action in $actions) {
+            $rect = $action.Current.BoundingRectangle
+            if (-not $action -or $action.Current.IsOffscreen -or $rect.IsEmpty -or
+                $rect.Top -lt $body.Current.BoundingRectangle.Bottom -or
+                -not $bounds.Contains($rect)) {
+                throw "Update action $rect clipped or covered by text in $bounds"
+            }
+        }
+        if ($env:GITHUB_ACTIONS -eq 'true') {
+            $image = [System.Drawing.Bitmap]::new([int]$bounds.Width, [int]$bounds.Height)
+            $graphics = [System.Drawing.Graphics]::FromImage($image)
+            try {
+                $graphics.CopyFromScreen([int]$bounds.Left, [int]$bounds.Top, 0, 0, $image.Size)
+                $image.Save((Join-Path $output "update-$Attempt.png"), [System.Drawing.Imaging.ImageFormat]::Png)
+            } finally {
+                $graphics.Dispose()
+                $image.Dispose()
+            }
+        }
+        if ($Attempt -eq 1) {
+            # A hidden resident window retains its last frame. Disturb it before reopening.
+            if (-not [FulcrumNative]::MoveWindow($handle, $work.Left, $work.Top, 360, 220, $true)) {
+                throw 'Could not move the update window before closing'
+            }
+        }
+    } finally {
+        [void][FulcrumNative]::SetThreadDpiAwarenessContext($previous)
+    }
 }
 
 function Find-ByName {
@@ -641,11 +705,11 @@ try {
     # visible independent window while the launcher stays hidden; Close
     # hides it without quitting the resident app, and the entry point can
     # reopen it. WM_APP+9 is the acceptance-only trigger; FULCRUM_ACCEPTANCE
-    # presents the offline completed-check fixture (no network).
+    # presents an offline completed check, then an overlong error on reopen.
     Write-Output 'e2e: update window parity block'
     for ($attempt = 1; $attempt -le 2; $attempt++) {
         if (-not [FulcrumNative]::PostMessage(
-            $mainHwnd, [uint32]0x8009, [IntPtr]::Zero, [IntPtr]::Zero)) {
+            $mainHwnd, [uint32]0x8009, [IntPtr]::new($attempt - 1), [IntPtr]::Zero)) {
             throw 'could not invoke acceptance-only update window command'
         }
         $update = Wait-Until "visible independent update window (attempt $attempt)" {
@@ -660,10 +724,12 @@ try {
             }
             return $null
         }
-        $updateStatus = Find-ById $update 'fulcrum-update-status'
-        if (-not $updateStatus -or $updateStatus.Current.Name -notmatch 'up to date') {
-            throw 'update window does not present the completed-check fixture'
-        }
+        $expected = if ($attempt -eq 1) { 'up to date' } else { 'Update check failed' }
+        [void](Wait-Until "update result $expected" {
+            $status = Find-ById $update 'fulcrum-update-status'
+            $status -and $status.Current.Name -match $expected
+        } -TimeoutSeconds 10)
+        Assert-UpdateLayout $update $attempt
         if ([FulcrumNative]::IsWindowVisible($mainHwnd)) {
             throw 'update window unexpectedly summoned the hidden search launcher'
         }
@@ -1113,7 +1179,7 @@ try {
         homeFileRoot = [System.IO.Path]::GetPathRoot($fixtureDir)
         screenCount = $screenCount
         actions = @('blur:external-focus','escape:external','hotkey:same-window-resume','escape:actions-query-hide','settings:persist-180-1-0','session:timed-root','session:immediate-root','set:QueryBox=12*12','typed-find:Downloads-file','open-file:foreground-and-repeat','frame:steady-height','press:Enter','about:while-launcher-hidden','about:close-and-reopen','settings:six-native-tabs-and-workflow-editor','settings:commands-editor','command:tile-and-clear','settings:local-login-registry-roundtrip','launch:background-secondary','launch:secondary','quit:acceptance-tray-path','launch:again','resident:65s-hotkey-and-clipboard','msi-rm:query-and-end-session')
-        assertions = @('no blank startup XAML frame','packaged WinUI window activated','QueryBox exposed through UI Automation','query crossed RVT1 into the embedded backend','native result list contains 144','typed find returns a real Downloads file row from the packaged Windows host','native file open and repeated activation bring the associated application to the foreground','window frame does not change height between calculator and file search','run-action emitted 144 to the native clipboard','tray About is a visible independent versioned window even while the launcher remains hidden','About can close and reopen without exiting the resident app','six native Settings destinations and visible Commands editor','dedicated update window opens independently, Close hides without quitting, and it reopens','native Start at login toggles HKCU Run and restores its prior value','login startup does not summon resident launcher','secondary exited without a phantom process','secondary summons primary','QuitApplication terminated primary normally','relaunch obtained same lease and painted the ready window','Restart Manager shutdown closes the hidden resident process normally')
+        assertions = @('no blank startup XAML frame','packaged WinUI window activated','QueryBox exposed through UI Automation','query crossed RVT1 into the embedded backend','native result list contains 144','typed find returns a real Downloads file row from the packaged Windows host','native file open and repeated activation bring the associated application to the foreground','window frame does not change height between calculator and file search','run-action emitted 144 to the native clipboard','tray About is a visible independent versioned window even while the launcher remains hidden','About can close and reopen without exiting the resident app','six native Settings destinations and visible Commands editor','independent update window centers on open and reopen, long errors scroll above visible actions, Close hides without quitting','native Start at login toggles HKCU Run and restores its prior value','login startup does not summon resident launcher','secondary exited without a phantom process','secondary summons primary','QuitApplication terminated primary normally','relaunch obtained same lease and painted the ready window','Restart Manager shutdown closes the hidden resident process normally')
     } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $output 'interaction-trace.json') -Encoding utf8
 } finally {
     if ($editor -and -not $editor.HasExited) {
