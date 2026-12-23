@@ -37,16 +37,13 @@ class UpdateWindow : public std::enable_shared_from_this<UpdateWindow> {
 
   // Show the window and run a manual check (no-op check while a check or
   // download is already in flight — the window still comes forward).
-  void ShowAndCheck();
-  // Show without starting a check (the silent startup check already has a
-  // result, or a download is running and the user reopened the window).
-  void Show();
+  void ShowAndCheck(HMONITOR monitor);
   // The silent startup check found an eligible update: present it without
   // a second network round-trip (macOS silent-check parity).
   void PresentAvailable(std::wstring version, std::int64_t size_bytes);
   // Acceptance-only: present a completed check without touching the network
   // (the macOS presentCompletedCheckForAcceptance twin).
-  void PresentCompletedCheckForAcceptance();
+  void PresentCompletedCheckForAcceptance(bool long_error = false);
   // A backend language push repaints an open window.
   void RefreshLanguage(std::string const& language);
   // QuitApplication calls this before Application.Exit: the hide-on-close
@@ -69,6 +66,7 @@ class UpdateWindow : public std::enable_shared_from_this<UpdateWindow> {
   };
 
   void EnsureWindow();
+  void Show(HMONITOR monitor = nullptr);
   void Dismiss();
   void Paint();
   void StartCheck();

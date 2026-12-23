@@ -1107,7 +1107,7 @@ winrt::fire_and_forget MainWindow::InitializeBackendAsync() {
           } else if (name == "update-available") {
             // Legacy backend offer: surface it in the dedicated update
             // window (macOS offered() parity), not the transient footer.
-            window->ShowUpdateWindow(true);
+            window->ShowUpdateWindow();
           } else if (name == "notify") {
             // Action feedback rides the notify event (update check results,
             // settings toggles, plugin installs). Without this branch the
@@ -1407,7 +1407,10 @@ void MainWindow::FinishNativeSetup() {
                       // completed-check fixture, same as the tray entry.
                       if (msg == fulcrum::windows::kAcceptanceUpdateMessage &&
                           self != nullptr && is_acceptance_run()) {
-                        self->ShowUpdateWindow(true);
+                        self->EnsureUpdateWindow();
+                        if (self->update_window_) {
+                          self->update_window_->PresentCompletedCheckForAcceptance(wParam == 1);
+                        }
                         return 0;
                       }
                       if (msg == WM_NCHITTEST && self != nullptr) {
@@ -1525,7 +1528,7 @@ void MainWindow::HandleTrayMessage(std::uint32_t message, std::int64_t lParam,
           // Update-flow parity with macOS: the tray entry opens the
           // dedicated update window and checks there — never a hidden
           // launcher's status line, never the settings form.
-          ShowUpdateWindow(true);
+          ShowUpdateWindow(::MonitorFromPoint(anchor, MONITOR_DEFAULTTONEAREST));
         } else if (choice == kTrayMenuAbout) {
           ShowAbout();
         } else if (choice == kTrayMenuQuit) {
@@ -2546,8 +2549,9 @@ void MainWindow::RunCommand(rivet_app::ResultRow row, std::string query) {
   // never drives an update transfer from a row press.
   if (row.id == "update.check" || row.id == "update.download" ||
       row.id == "update.install") {
+    auto const monitor = ::MonitorFromWindow(WindowHandle(), MONITOR_DEFAULTTONEAREST);
     HideLauncher();
-    ShowUpdateWindow(true);
+    ShowUpdateWindow(monitor);
     return;
   }
 
@@ -2788,7 +2792,10 @@ void MainWindow::ShowSettings() {
     // The Sync & Updates button opens the same dedicated update window as
     // the tray entry and the launcher update rows (update-flow parity).
     winrt::get_self<SettingsWindow>(window)->SetUpdateOpener(
-        [this] { ShowUpdateWindow(true); });
+        [this] {
+          ShowUpdateWindow(::MonitorFromWindow(
+              rivet::system::NativeWindowHandle(settings_window_), MONITOR_DEFAULTTONEAREST));
+        });
     winrt::get_self<SettingsWindow>(window)->SetPanelPreferenceHandler(
         [weak = get_weak()](auto const& key, auto const& value) {
           if (auto self = weak.get()) self->ApplyPanelPreference(key, value);
@@ -2812,7 +2819,7 @@ void MainWindow::ShowSettings() {
 // window asks, the host launches the installer and quits into it. Acceptance
 // runs present the offline completed-check fixture instead of the network
 // (the macOS presentCompletedCheckForAcceptance twin).
-void MainWindow::ShowUpdateWindow(bool check) {
+void MainWindow::EnsureUpdateWindow() {
   if (api_ == nullptr) {
     SetStatusError(L"Update check once the backend is ready.");
     return;
@@ -2841,14 +2848,15 @@ void MainWindow::ShowUpdateWindow(bool check) {
           }
         });
   }
+}
+
+void MainWindow::ShowUpdateWindow(HMONITOR monitor) {
+  EnsureUpdateWindow();
+  if (!update_window_) return;
   if (is_acceptance_run()) {
     update_window_->PresentCompletedCheckForAcceptance();
-    return;
-  }
-  if (check) {
-    update_window_->ShowAndCheck();
   } else {
-    update_window_->Show();
+    update_window_->ShowAndCheck(monitor);
   }
 }
 
@@ -3044,10 +3052,8 @@ void MainWindow::StartSilentUpdateCheck() {
       auto const size = check.size_bytes.value_or(0);
       dispatcher.TryEnqueue([weak, version, size]() mutable {
         if (auto window = weak.get()) {
-          if (window->update_window_ == nullptr) {
-            window->ShowUpdateWindow(false);
-          }
-          window->update_window_->PresentAvailable(version, size);
+          window->EnsureUpdateWindow();
+          if (window->update_window_) window->update_window_->PresentAvailable(version, size);
         }
       });
     } catch (...) {

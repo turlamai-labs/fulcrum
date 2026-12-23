@@ -182,9 +182,8 @@ struct MainWindow : MainWindowT<MainWindow> {
   // in that same window; the launcher status line is no longer an update
   // surface. The verified MSI handoff runs from the window's install button.
   void StartSilentUpdateCheck();
-  // One dedicated update window for every entry point (check=true runs a
-  // manual check; acceptance runs present the offline fixture instead).
-  void ShowUpdateWindow(bool check = true);
+  void EnsureUpdateWindow();
+  void ShowUpdateWindow(HMONITOR monitor = nullptr);
   std::shared_ptr<UpdateWindow> update_window_;
   // A separate titled window: tray About must be visible while the
   // transient launcher is hidden, without summoning Alt+Space first.

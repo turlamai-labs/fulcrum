@@ -52,6 +52,7 @@
 
 - **设置 IA**：分组侧栏 Workspace / Features / Preferences，页面集合与行序以 `app/core/settings.rkt` 和 `prototype/settings.js` 为准；旧六区侧栏已退役。设置窗全部 chrome 文案走 `shared/i18n` 单源（含侧栏、页标题、hint、占位符、选项与动态行），改语言即时刷新已打开的设置窗。
 - **更新交互（统一层）**：任何入口（托盘/应用菜单「检查更新」、启动器 `update.*` 行、设置 Sync 页按钮）都唤起同一个独立更新窗并立即手动检查；窗内语义 checking → up-to-date / available → downloading（进度）→ downloaded（退出并安装）/ failed（重试）。Close 只隐藏窗口，下载继续。设置 Sync 页 = 自动检查说明 + 「立即检查更新」按钮，不再内联更新卡片。
+- **Windows 更新窗（#311）**：每次打开（含隐藏后再打开）按触发入口所在屏幕的工作区居中，托盘跟随菜单所在屏幕，启动器和设置跟随发起窗口。按目标屏幕 DPI 换算原型客户区尺寸，另计系统边框与标题栏，给任务栏和屏幕边缘留出空间。正文换行，过长时单独滚动，操作按钮始终可见。检查结果和下载进度变化时不移动窗口。
 - **更新机制（因地制宜层）**：macOS 用原生 CryptoKit 校验 + RivetUpdate 下载后原子替换并自动重启（打包版 Racket 解不了签名公钥）；Windows/Linux 用后端签名下载，宿主执行安装交接（Windows MSI handoff、Linux AppImage 原子替换），安装前必须拿到后端已验证的票据。
 - **更新窗取消与完成态**：macOS 的传输由宿主自己持有，下载中可 Cancel，校验通过后自动重启；Windows/Linux 的传输由后端持有（无取消 RPC），更新窗不提供 Cancel，只有 Close（隐藏、下载继续），下载完成后停在「退出并安装」确认步。
 - **Linux 命令热键**：X11 直接注册，Wayland 依赖桌面门户授权。窗口平铺需要 X11。宿主无法执行时禁用相应录制器，并显示恢复办法。

@@ -1,6 +1,9 @@
 #include "pch.h"
 #include "UpdateWindow.h"
 #include "GeneratedI18n.hpp"
+#include "LauncherPolicy.h"
+
+#include <shellscalingapi.h>
 
 #include <winrt/Microsoft.UI.Windowing.h>
 #include <winrt/Microsoft.UI.Xaml.Automation.h>
@@ -68,6 +71,39 @@ std::wstring size_label(std::int64_t bytes) {
   return std::to_wstring(bytes) + L" B";
 }
 
+void position_update(HWND hwnd, HMONITOR monitor) {
+  if (!hwnd) return;
+  MONITORINFO info{};
+  info.cbSize = sizeof(info);
+  if (!monitor || !::GetMonitorInfoW(monitor, &info)) {
+    POINT cursor{};
+    ::GetCursorPos(&cursor);
+    monitor = ::MonitorFromPoint(cursor, MONITOR_DEFAULTTONEAREST);
+    if (!::GetMonitorInfoW(monitor, &info)) return;
+  }
+  auto const& work = info.rcWork;
+  UINT dpi = 96, dpiY = 96;
+  if (FAILED(::GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &dpi, &dpiY))) {
+    dpi = ::GetDpiForWindow(hwnd);
+  }
+  RECT chrome{};
+  auto const style = static_cast<DWORD>(::GetWindowLongPtrW(hwnd, GWL_STYLE));
+  auto const ex_style = static_cast<DWORD>(::GetWindowLongPtrW(hwnd, GWL_EXSTYLE));
+  ::AdjustWindowRectExForDpi(&chrome, style, FALSE, ex_style, dpi);
+  auto const frame = launcher::fit_update(
+      work.left, work.top, work.right - work.left, work.bottom - work.top,
+      dpi, chrome.right - chrome.left, chrome.bottom - chrome.top);
+  auto place = [&] {
+    ::SetWindowPos(hwnd, nullptr, frame.x, frame.y, frame.width, frame.height,
+                   SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOOWNERZORDER);
+  };
+  // A cross-monitor move can synchronously apply WM_DPICHANGED's suggested
+  // rectangle. Finish at the target size before revealing the window.
+  auto const old_dpi = ::GetDpiForWindow(hwnd);
+  place();
+  if (old_dpi != ::GetDpiForWindow(hwnd)) place();
+}
+
 void set_automation_id(mx::FrameworkElement const& element, wchar_t const* id) {
   mxa::AutomationProperties::SetAutomationId(element, id);
 }
@@ -105,8 +141,12 @@ void UpdateWindow::EnsureWindow() {
   bar_.Maximum(100);
   set_automation_id(bar_, L"fulcrum-update-progress");
 
-  auto const make_button = [this](wchar_t const* id) {
+  auto const make_button = [](wchar_t const* id) {
     mxc::Button button;
+    mxc::TextBlock text;
+    text.TextWrapping(mx::TextWrapping::Wrap);
+    text.TextAlignment(mx::TextAlignment::Center);
+    button.Content(text);
     set_automation_id(button, id);
     return button;
   };
@@ -133,9 +173,17 @@ void UpdateWindow::EnsureWindow() {
     if (auto self = weak.lock()) self->StartCheck();
   });
 
-  auto buttons = mxc::StackPanel{};
-  buttons.Orientation(mxc::Orientation::Horizontal);
-  buttons.Spacing(10);
+  // Only one primary action is visible at a time. Reserve Close's width
+  // first so larger system text can wrap in the remaining column.
+  auto buttons = mxc::Grid{};
+  buttons.ColumnDefinitions().Append(mxc::ColumnDefinition{});
+  auto tail = mxc::ColumnDefinition{};
+  tail.Width({0, mx::GridUnitType::Auto});
+  buttons.ColumnDefinitions().Append(tail);
+  mxc::Grid::SetColumn(close_, 1);
+  for (auto const& button : {download_, install_, retry_}) {
+    button.Margin({0, 0, 8, 0});
+  }
   buttons.HorizontalAlignment(mx::HorizontalAlignment::Center);
   buttons.Children().Append(check_);
   buttons.Children().Append(download_);
@@ -144,31 +192,38 @@ void UpdateWindow::EnsureWindow() {
   buttons.Children().Append(close_);
 
   auto panel = mxc::StackPanel{};
-  panel.Spacing(14);
-  panel.HorizontalAlignment(mx::HorizontalAlignment::Center);
+  panel.Spacing(12);
   panel.VerticalAlignment(mx::VerticalAlignment::Center);
   panel.Children().Append(title_);
   panel.Children().Append(ring_);
   panel.Children().Append(status_);
   panel.Children().Append(bar_);
-  panel.Children().Append(buttons);
+  auto body = mxc::ScrollViewer{};
+  body.HorizontalScrollMode(mxc::ScrollMode::Disabled);
+  body.HorizontalScrollBarVisibility(mxc::ScrollBarVisibility::Disabled);
+  body.VerticalScrollBarVisibility(mxc::ScrollBarVisibility::Auto);
+  body.VerticalContentAlignment(mx::VerticalAlignment::Center);
+  body.Content(panel);
+  set_automation_id(body, L"fulcrum-update-body");
 
-  auto content = mxc::Border{};
+  auto content = mxc::Grid{};
   content.Padding({24, 16, 24, 16});
-  content.Child(panel);
+  content.RowSpacing(12);
+  content.RowDefinitions().Append(mxc::RowDefinition{});
+  auto actions = mxc::RowDefinition{};
+  actions.Height({0, mx::GridUnitType::Auto});
+  content.RowDefinitions().Append(actions);
+  mxc::Grid::SetRow(buttons, 1);
+  content.Children().Append(body);
+  content.Children().Append(buttons);
 
   window_ = mx::Window{};
-  // Same titled small window as macOS (380x220, title "Fulcrum"): the
-  // launcher is transient, the update flow must survive focus changes.
   window_.Title(L"Fulcrum");
   window_.Content(content);
   try {
-    if (auto appWindow = window_.AppWindow()) {
-      appWindow.Resize(winrt::Windows::Graphics::SizeInt32{380, 220});
-    }
     (void)rivet::system::ApplyAppIcon(window_);
   } catch (...) {
-    // Sizing/icon are optional; never lose the update surface.
+    // The icon is optional; never lose the update surface.
   }
   // Close hides, it does not destroy: a verified download keeps running
   // and every entry point can bring the same window back (macOS semantics).
@@ -193,24 +248,26 @@ void UpdateWindow::EnsureWindow() {
   poll_.Tick([weak](auto const&, auto const&) {
     if (auto self = weak.lock()) self->OnPollTick();
   });
-
-  Paint();
 }
 
-void UpdateWindow::Show() {
+void UpdateWindow::Show(HMONITOR monitor) {
   EnsureWindow();
+  Paint();
+  auto const hwnd = rivet::system::NativeWindowHandle(window_);
+  if (hwnd && (::IsIconic(hwnd) || ::IsZoomed(hwnd))) ::ShowWindow(hwnd, SW_RESTORE);
+  position_update(hwnd, monitor);
   try {
     window_.AppWindow().Show();
   } catch (...) {
   }
   window_.Activate();
-  if (HWND hwnd = rivet::system::NativeWindowHandle(window_)) {
+  if (hwnd) {
     ::SetForegroundWindow(hwnd);
   }
 }
 
-void UpdateWindow::ShowAndCheck() {
-  Show();
+void UpdateWindow::ShowAndCheck(HMONITOR monitor) {
+  Show(monitor);
   if (phase_ == Phase::downloading || phase_ == Phase::checking) return;
   StartCheck();
 }
@@ -223,15 +280,13 @@ void UpdateWindow::PresentAvailable(std::wstring version,
   error_.clear();
   phase_ = Phase::available;
   Show();
-  Paint();
 }
 
-void UpdateWindow::PresentCompletedCheckForAcceptance() {
+void UpdateWindow::PresentCompletedCheckForAcceptance(bool long_error) {
   check_generation_.fetch_add(1);
-  error_.clear();
-  phase_ = Phase::up_to_date;
+  error_ = long_error ? L"Update check failed: " + std::wstring(2048, L'x') : L"";
+  phase_ = long_error ? Phase::failed : Phase::up_to_date;
   Show();
-  Paint();
 }
 
 void UpdateWindow::Dismiss() {
@@ -274,12 +329,14 @@ void UpdateWindow::Paint() {
     element.Visibility(visible ? mx::Visibility::Visible
                                : mx::Visibility::Collapsed);
   };
-  check_.Content(winrt::box_value(tr("updateCheckNow")));
-  close_.Content(winrt::box_value(tr("updateClose")));
-  download_.Content(winrt::box_value(tr("updateDownload") + L" → " +
-                                     tr("updateQuitAndInstall")));
-  install_.Content(winrt::box_value(tr("updateQuitAndInstall")));
-  retry_.Content(winrt::box_value(tr("updateRetry")));
+  auto const label = [&](mxc::Button const& button, std::string_view key) {
+    button.Content().as<mxc::TextBlock>().Text(tr(key));
+  };
+  label(check_, "updateCheckNow");
+  label(close_, "updateClose");
+  label(download_, "updateDownload");
+  label(install_, "updateQuitAndInstall");
+  label(retry_, "updateRetry");
 
   show(title_, phase_ == Phase::available);
   show(ring_, phase_ == Phase::checking);

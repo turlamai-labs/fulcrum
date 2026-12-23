@@ -33,6 +33,19 @@ inline Frame fit(int left, int top, int workWidth, int workHeight,
   return {left + (workWidth - width) / 2, top + (workHeight - height) / 4, width, height};
 }
 
+// The update dialog has a client-size target. Frame insets and work area
+// are already physical pixels, including on monitors left of the primary.
+inline Frame fit_update(int left, int top, int workWidth, int workHeight,
+                        unsigned dpi, int frameWidth, int frameHeight) {
+  auto scale = [dpi](int dip) {
+    return (dip * static_cast<int>(dpi ? dpi : 96) + 48) / 96;
+  };
+  int const margin = scale(16);
+  int const width = (std::min)(scale(480) + frameWidth, (std::max)(1, workWidth - 2 * margin));
+  int const height = (std::min)(scale(272) + frameHeight, (std::max)(1, workHeight - 2 * margin));
+  return {left + (workWidth - width) / 2, top + (workHeight - height) / 2, width, height};
+}
+
 // Time and navigation are independent of monitor topology. Duplicate
 // deactivation never extends the deadline. A delayed timer cannot clear a
 // newer session: always compare against the current hide timestamp.

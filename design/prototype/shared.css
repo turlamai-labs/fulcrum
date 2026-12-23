@@ -284,6 +284,18 @@ kbd {
 .shared-update { display:grid; gap:12px; line-height:1.5; justify-items:start; }
 .shared-update .update-version,.shared-update .update-state p { color:var(--mute); font-size:14px; }
 .update-state strong { display:block; font-size:16px; }
+/* The resident update window keeps its actions outside the scrolling text. */
+#resident-update[open] {
+  display:grid; grid-template-rows:auto minmax(0,1fr) auto; gap:12px;
+  width:min(480px,100vw - 32px); height:min(272px,100dvh - 32px);
+  max-height:none; padding:16px 24px; overflow-wrap:anywhere; text-align:center;
+}
+#resident-update h2 { margin:0; font-size:18px; }
+#resident-update .shared-update {
+  grid-template-rows:auto minmax(0,1fr); justify-items:center; min-height:0; gap:8px;
+}
+#resident-update .update-state { overflow:auto; align-self:safe center; max-height:100%; }
+#resident-update .file-actions { margin:0; justify-content:center; }
 .file-dialog:not([open]) { display:none; }
 #app.panel.w-s .foot { flex-wrap:wrap; gap:4px; }
 #app.panel.w-s .row:has(.match-note:not([hidden])) { min-height:56px; }

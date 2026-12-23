@@ -23,8 +23,18 @@ int main() {
   assert(a.width == 680 && a.height == 640 && a.x == 620 && a.y == 100);
   assert(b.width == 1020 && b.height == 910 && b.x == -1790 && b.y == 122);
   assert(c.width == 1360 && c.height == 1280 && c.x == 1240 && c.y == -1880);
+  auto dialog = fit_update(-2560, 40, 2560, 1400, 144, 24, 60);
+  assert(dialog.width == 744 && dialog.height == 468);
+  assert(dialog.x == -1652 && dialog.y == 506);
+  auto small = fit_update(32, -520, 640, 480, 192, 32, 80);
+  assert(small.width == 576 && small.height == 416 && small.x == 64 && small.y == -488);
   for (unsigned dpi : {0, 96, 120, 144, 168, 192, 240}) {
     for (int w : {640, 768, 1280, 1920, 3840}) {
+      auto update = fit_update(-w, -800, w, 759, dpi, 16, 40);
+      assert(update.x >= -w && update.x + update.width <= 0);
+      assert(update.y >= -800 && update.y + update.height <= -41);
+      assert(update.x == -w + (w - update.width) / 2);
+      assert(update.y == -800 + (759 - update.height) / 2);
       auto frame = fit(-w, -800, w, 760, dpi, dpi);
       assert(frame.x >= -w && frame.x + frame.width <= 0);
       assert(frame.y >= -800 && frame.y + frame.height <= -40);
