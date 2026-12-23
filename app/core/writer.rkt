@@ -60,8 +60,8 @@
              (with-handlers ([exn:fail? (lambda (_) (void))])
                (system* tasklist "/FI" (format "PID eq ~a" pid) "/NH" "/FO" "CSV"))))))
      (regexp-match? (regexp-quote (format "\"~a\"" pid)) out)]
-    [else
-     (zero? (system (format "/bin/kill -0 ~a 2>/dev/null" pid)))]))
+    ;; `system` yields #t exactly when the command exits 0.
+    [else (system (format "/bin/kill -0 ~a 2>/dev/null" pid))]))
 
 (define (read-lease)
   (with-handlers ([exn:fail? (lambda (_) #f)])
