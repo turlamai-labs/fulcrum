@@ -6,6 +6,10 @@ independently per platform packaging run.
 
 ## [Unreleased]
 
+## [0.20.1] - 2026-12-23
+
+- On Windows, Check for Updates now opens centered on the display you used, even after you moved or resized the window. It fits the available space at your display scale. Long messages scroll while the action buttons stay visible.
+
 ## [0.20.0] - 2026-12-22
 
 - Pin applications and commands to Home, reorder them from the actions menu, and remove unavailable favorites.
