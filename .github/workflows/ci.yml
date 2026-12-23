@@ -107,7 +107,7 @@ jobs:
           for module in app/core/*.rkt; do
             raco make "$module"
           done
-          raco make app/update.rkt app/backend.rkt app/agent/operations.rkt
+          raco make app/update.rkt app/backend.rkt app/agent/operations.rkt app/mcp.rkt
         shell: bash
       - name: Gallery data is fresh
         run: racket scripts/gen-gallery.rkt --check
@@ -129,6 +129,28 @@ jobs:
       - name: Run tests
         run: raco test tests/
         shell: bash
+      - name: The MCP server builds standalone on this platform
+        # The release ships app/mcp.rkt as its own executable (docs/mcp.md).
+        # Build it the way the release does and run it once: with the agent
+        # switches off (the default) it explains itself and exits with 2.
+        shell: bash
+        run: |
+          set -euo pipefail
+          exe="$RUNNER_TEMP/fulcrum-mcp"
+          embed=()
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
+            exe="$RUNNER_TEMP/fulcrum-mcp.exe"
+            embed=(--embed-dlls)
+          fi
+          raco exe "${embed[@]}" -o "$exe" app/mcp.rkt
+          export FULCRUM_DATA_DIR="$RUNNER_TEMP/fulcrum-mcp-smoke"
+          rm -rf "$FULCRUM_DATA_DIR"
+          set +e
+          err="$("$exe" </dev/null 2>&1 >/dev/null)"
+          code=$?
+          set -e
+          test "$code" -eq 2 || { echo "expected exit 2, got $code: $err" >&2; exit 1; }
+          grep -q "switched off" <<<"$err"
       - name: Channel manifest smoke test
         if: runner.os == 'Linux'
         env:

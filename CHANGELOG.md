@@ -6,6 +6,8 @@ independently per platform packaging run.
 
 ## [Unreleased]
 
+- Agent entry (MCP): the server (`app/mcp.rkt`) ships as a standalone executable built by CI on every platform. Two switches under Settings → Privacy → External agents decide what an external agent may do — read search rows and clipboard history, and (second switch plus a per-tool grant) launch apps, open quicklinks and save snippets; everything is off by default. While the desktop app is open, the server never writes data files (one writer per file) and says so instead of failing silently.
+
 ## [0.20.0] - 2026-12-22
 
 - Pin applications and commands to Home, reorder them from the actions menu, and remove unavailable favorites.

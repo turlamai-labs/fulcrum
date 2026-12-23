@@ -219,6 +219,22 @@
    (list boolean? #t
          "Remember launched commands locally to rank frequent results higher"
          '(privacy data toggle ()))
+   ;; ---- Preferences / Privacy / External agents (MCP) ------------------------
+   ;; The permission ladder for the MCP server (app/mcp.rkt): reading needs
+   ;; the server on; running actions needs the second switch as well and a
+   ;; per-tool grant; both are off until the user turns them on.
+   'mcp-enabled
+   (list boolean? #f
+         "Let external agents (MCP clients) read Fulcrum through the bundled MCP server: search rows and clipboard history, with sensitive rows masked"
+         '(privacy agents toggle ()))
+   'mcp-allow-actions
+   (list boolean? #f
+         "Let external agents run actions: launch apps and quicklinks, save snippets. Each tool must also be granted below; a local process can spawn the server, so this is a real grant, not a formality"
+         '(privacy agents toggle ()))
+   'mcp-tools
+   (list (lambda (v) (and (string? v) (<= (string-length v) 512))) ""
+         "Tools external agents may use, comma-separated (search, clipboard-history, run-action, snippet-save). Empty grants the reading tools only"
+         '(privacy agents text ()))
    ;; ---- Preferences / Sync & Updates --------------------------------------
    'sync-root
    (list string? ""
@@ -287,7 +303,7 @@
     (symbols emoji-enabled emoji-action)
     (system system-enabled)
     (ai ai-provider ai-model ai-base-url ai-persona)
-    (privacy keep-history)
+    (privacy keep-history mcp-enabled mcp-allow-actions mcp-tools)
     (sync sync-root update-auto-check)))
 
 ;; The sync root has to be readable before the typed manager exists (the
@@ -299,13 +315,16 @@
     (define value (if (hash? raw) (hash-ref raw 'sync-root #f) #f))
     (if (string? value) value "")))
 
-(define/contract (make-settings-manager path #:sync-root [override #f])
-  (->* (path?) (#:sync-root (or/c string? #f)) settings-manager?)
+(define/contract (make-settings-manager path #:sync-root [override #f] #:restore? [restore? #t])
+  (->* (path?) (#:sync-root (or/c string? #f) #:restore? boolean?) settings-manager?)
   ;; Restore from a newer mirror before the store reads the file, so a
   ;; wiped machine comes back with its settings intact. FULCRUM_SYNC_DIR
   ;; (or an explicit override) beats the stored setting: the setting lives
-  ;; in the file that restore would bring back.
-  (sync-restore! path (or override (sync-root-override) (peek-sync-root path)))
+  ;; in the file that restore would bring back. A process that is not the
+  ;; writer (the MCP server) skips the restore: copying a mirror over live
+  ;; files is a write.
+  (when restore?
+    (sync-restore! path (or override (sync-root-override) (peek-sync-root path))))
   (settings-manager (rivet:make-settings-store path) schema path))
 
 (define/contract (settings-get manager key)

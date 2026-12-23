@@ -10,7 +10,8 @@
 (require json
          racket/file
          racket/os
-         racket/path)
+         racket/path
+         "writer.rkt")
 
 (provide read-json-file
          write-json-atomic!
@@ -31,24 +32,29 @@
 (define (write-json-atomic! path value #:private? [private? #f])
   (define parent (path-only path))
   (when parent (make-directory* parent))
-  (define tmp (make-temporary-file "fulcrum-~a.json" #f (or parent (current-directory))))
-  (call-with-semaphore
-   io-lock
+  ;; The single-writer rule (writer.rkt) is enforced here because every
+  ;; store's write goes through this one function.
+  (call-with-data-write
+   path
    (lambda ()
-     (dynamic-wind
-       (lambda () (void))
-       (lambda ()
-         ;; Restrict the inode before writing private content. Preserve it
-         ;; by truncating in place rather than replacing it.
-         (when (and private? (not (eq? (system-type 'os) 'windows)))
-           (file-or-directory-permissions tmp #o600))
-         (with-output-to-file tmp
-           (lambda () (write-json value))
-           #:exists (if private? 'truncate 'replace))
-         (rename-file-or-directory tmp path #t))
-       (lambda ()
-         (with-handlers ([exn:fail? (lambda (_) (void))])
-           (when (file-exists? tmp) (delete-file tmp))))))))
+     (define tmp (make-temporary-file "fulcrum-~a.json" #f (or parent (current-directory))))
+     (call-with-semaphore
+      io-lock
+      (lambda ()
+        (dynamic-wind
+         (lambda () (void))
+         (lambda ()
+           ;; Restrict the inode before writing private content. Preserve it
+           ;; by truncating in place rather than replacing it.
+           (when (and private? (not (eq? (system-type 'os) 'windows)))
+             (file-or-directory-permissions tmp #o600))
+           (with-output-to-file tmp
+             (lambda () (write-json value))
+             #:exists (if private? 'truncate 'replace))
+           (rename-file-or-directory tmp path #t))
+         (lambda ()
+           (with-handlers ([exn:fail? (lambda (_) (void))])
+             (when (file-exists? tmp) (delete-file tmp))))))))))
 
 (define (update-json-atomic! path default update)
   (define next (update (read-json-file path default)))

@@ -23,7 +23,8 @@ macOS SwiftUI、Windows WinUI 3 和 Linux GTK4 原生宿主。
 ## 结构
 
 - `app/` — 后端入口、搜索引擎、存储、插件和更新逻辑
-- `app/agent/operations.rkt` — agent 入口（MCP）：Keel 操作表，只读操作；`scripts/mcp/server.rkt` 用 mcp-stdio 把它变成 stdio MCP 服务。新增 agent 可调用的能力先加进操作表，不在 server 脚本里手写工具
+- `app/agent/operations.rkt` — agent 入口（MCP）：Keel 操作表，读操作（search、clipboard-history）与写操作（run-action、snippet-save）；`app/agent/policy.rkt` 按设置页的开关决定哪些工具授权；`app/mcp.rkt` 是服务本体，用 mcp-stdio 把操作表变成 stdio MCP 服务，`scripts/mcp/server.rkt` 只是开发期入口。新增 agent 可调用的能力先加进操作表，不在 server 脚本里手写工具
+- `app/core/writer.rkt` — 数据文件单写者规则：桌面应用启动时领取写入租约；MCP 服务以读者身份启动，写操作在桌面应用运行时被拒绝（writer-busy）。所有 JSON 存储的写入都经 `core/store.rkt` 走这条规则
 - `tests/` — Racket 单元、集成与 RVT1 wire tests
 - `macos-host/`、`windows/`、`linux/` — 三个平台的第一方原生宿主
 - `shared/i18n/` — 跨宿主文案单源；`gallery/` — 第一方插件清单
@@ -50,7 +51,8 @@ raco rivet acceptance --json
 - 宿主只负责系统集成和原生渲染，搜索、排序、存储、插件、AI 与更新状态
   属于 Racket 后端；不得在某个平台复制一套业务逻辑来绕过 RVT1。
 - agent 入口（MCP）与三个宿主一样只是后端的客户端：入口面 = `app/agent/operations.rkt`
-  的操作表，写操作在 FPP2 权限阶梯落地前不开放；只读工具不得绕过敏感行遮罩。
+  的操作表；授权只看 `app/agent/policy.rkt`（设置页 Privacy › External agents 的两个开关
+  加工具名单），写操作还受 `app/core/writer.rkt` 的单写者规则约束；只读工具不得绕过敏感行遮罩。
 - UI 自动化依赖稳定的 accessibility / automation 标识。改文案或布局时不应
   删除这些标识；新增关键交互时同步扩展 `scripts/e2e/`。
 - 测试必须验证可观察结果。默认验收场景通过原生查询框提交 `12*12`，并确认

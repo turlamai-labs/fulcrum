@@ -40,6 +40,7 @@
          "core/quicklinks.rkt"
          "core/revision-publisher.rkt"
          "core/store.rkt"
+         "core/writer.rkt"
          (rename-in "core/settings.rkt" [settings-list core:settings-list])
          "core/settings-transfer.rkt"
          (rename-in "core/snippets.rkt" [snippet-list core:snippet-list])
@@ -81,7 +82,8 @@
          ;; Read-only RPC bodies for the agent operation table (app/agent/
          ;; operations.rkt); the table is the only agent entry point.
          (rename-out [search backend-search]
-                     [clipboard-history backend-clipboard-history]))
+                     [clipboard-history backend-clipboard-history]
+                     [snippet-save backend-snippet-save]))
 
 ;; Staged and packaged apps carry the true version in rivet-app-info.rktd
 ;; (written by `raco rivet build`). Headless tests have no stage, so fall
@@ -1990,9 +1992,14 @@
 ;; wiring against a fixture data directory without RVT1 fds — the plugin
 ;; manager's first load once raised because of boot ordering, and nothing
 ;; exercised this path.
-(define (boot!)
+(define (boot! #:role [role 'desktop])
   (ensure-data-dir!)
-  (define manager (make-settings-manager (settings-path)))
+  ;; The desktop app is the writer (writer.rkt): claim the lease before any
+  ;; store is written. The MCP server boots as a reader instead, so the
+  ;; caches below stay the desktop's.
+  (when (eq? role 'desktop) (claim-writer-lease! 'desktop))
+  (define manager (make-settings-manager (settings-path)
+                                         #:restore? (eq? role 'desktop)))
   ;; Published before anything that reads it through `settings!`: the plugin
   ;; manager's first load consults the disabled-ids thunk, and with the
   ;; parameter still unset that raised inside the loader — every installed
@@ -2018,7 +2025,8 @@
                           #:sync-root (or (sync-root-override)
                                           (settings-get manager 'sync-root))))
   (define plug-mgr
-    (and (settings-get manager 'plugins-enabled)
+    (and (eq? role 'desktop)
+         (settings-get manager 'plugins-enabled)
          (make-plugin-manager (plugins-dir)
                               #:timeout-ms (settings-get manager 'plugins-timeout-ms)
                               #:disabled-thunk plugins-disabled-ids
@@ -2048,9 +2056,13 @@
                  ;; drive-type filter (fixed local volumes only, no WMI);
                  ;; other platforms contribute none through this call.
                  #:file-catalog-roots
-                 (default-file-catalog-roots
-                   #:priority (settings-get manager 'file-priority-folders)
-                   #:all-roots (windows-fixed-volume-roots))
+                 (if (eq? role 'desktop)
+                     (default-file-catalog-roots
+                       #:priority (settings-get manager 'file-priority-folders)
+                       #:all-roots (windows-fixed-volume-roots))
+                     ;; The MCP server reads the file index the desktop
+                     ;; built; a second scanner would be a second writer.
+                     '())
                  #:file-catalog-nudge bump-search-revision!))
   (engine-rebuild-index! engine)
   ;; The startup rebuild IS the fresh state; stamping the cache here keeps
@@ -2075,4 +2087,5 @@
     (lambda () (serve-fds in-fd out-fd))
     (lambda ()
       (engine-stop! engine)
-      (ai-session-close! ai-service))))
+      (ai-session-close! ai-service)
+      (release-writer-lease! 'desktop))))

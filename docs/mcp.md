@@ -1,10 +1,13 @@
 # MCP — Fulcrum's side of the fence (design note)
 
-**Status: v1 read-only server in place.** This note answers #55: which
-side of the MCP fence Fulcrum stands on, in what order, and why. The
-server is [`scripts/mcp/server.rkt`](../scripts/mcp/server.rkt); its
-contract lives in [`app/agent/operations.rkt`](../app/agent/operations.rkt)
-and is checked by `tests/agent-operations-test.rkt`.
+**Status: v1 read-only server in place; v2 action server behind the
+settings-page ladder.** This note answers #55: which side of the MCP fence
+Fulcrum stands on, in what order, and why. The server is
+[`app/mcp.rkt`](../app/mcp.rkt) (`scripts/mcp/server.rkt` is the
+development entry); its contract lives in
+[`app/agent/operations.rkt`](../app/agent/operations.rkt), its
+authorization in [`app/agent/policy.rkt`](../app/agent/policy.rkt), and
+both are checked by `tests/agent-operations-test.rkt`.
 
 ## The decision, in one paragraph
 
@@ -58,12 +61,61 @@ Slice 1 exposes exactly two **read-only** operations:
 the real MCP handshake over pipes (initialize → tools/list → tools/call),
 asserting the product's acceptance scenario (`12*12` → `144`), that a
 wrongly typed argument fails as `invalid-args` before reaching the engine,
-and that a backend write RPC (`run-action`) is not an MCP tool and fails
-at the protocol level.
+and that a tool the user has not granted is not listed and fails at the
+protocol level.
 
-Not yet done (see #308): shipping the server inside the release bundle, a
-settings toggle, and the single-writer rule for data files when the
-desktop app and the MCP server run at the same time.
+Two **write** operations sit behind the ladder below:
+
+- `run-action` — launch an installed app (`id "app.launch"`) or open a
+  quicklink (`id "link.open"`), both taken from a `search` row. Any other
+  action id is refused as `not-agent-runnable`; settings, AI, plugins,
+  updates, system commands and window tiling never leave the native panel.
+- `snippet-save` — save a new snippet and return its id.
+
+## Who may call what: the settings-page ladder
+
+The switches live under Settings → Privacy → External agents and are off
+until the user turns them on (`app/agent/policy.rkt` reads them):
+
+1. **Let agents read Fulcrum** (`mcp-enabled`) — grants `search` and
+   `clipboard-history`. Off (the default), the server prints why and exits
+   with code 2 instead of serving.
+2. **Let agents run actions** (`mcp-allow-actions`) — adds `run-action`
+   and `snippet-save`.
+3. **Tools agents may use** (`mcp-tools`) — a comma-separated list that
+   narrows either level; empty keeps the reading tools.
+
+A call that was not granted is refused as `not-authorized` with a message
+naming the switch to flip, so an agent can tell the user what to do.
+Ungranted tools are also left out of `tools/list`.
+
+## One writer per data file
+
+The desktop app and the server may run at the same time against the same
+data directory. `app/core/writer.rkt` keeps exactly one writer: a lease
+file (`writer-lease.json`) names the holder's pid and role. The desktop
+app claims it at boot; the server boots as a reader (no cache writes, no
+plugin processes, no file-index scanner) and takes the lease only for the
+duration of one write. While the desktop app is open, every write from
+the server is refused as `writer-busy` and the files are left alone; when
+it is not, the write goes through and the lease is returned. All JSON
+stores go through `core/store.rkt`, which is where the rule is enforced.
+
+## Shipping
+
+The release builds `app/mcp.rkt` into a standalone executable
+(`raco exe`, `--embed-dlls` on Windows); CI builds it on all three
+platforms and runs it once to prove the off-by-default path. Point an MCP
+client at that executable:
+
+```json
+{ "mcpServers": { "fulcrum": { "command": "<path to fulcrum-mcp>" } } }
+```
+
+Placing the executable inside the installer bundles (and, on macOS,
+signing a second binary inside the app) needs an "extra executables"
+declaration in Rivet's packager; until that lands, the executable ships
+as a separate release asset per platform.
 
 ## Threat model
 
@@ -102,19 +154,21 @@ explicitly-granted `fulcrum_get_row` — not in v1.
   FPP1/FPP2 changes meaning.
 - **Server direction = the backend behind a dialect shim.** The server is the
   production shape: MCP stdio in, calls against the operation table over the
-  embedded backend — no business logic outside `app/`. What remains for the
-  release is shipping the server in the app bundle, a settings page (enable +
-  tool allowlist), and the single-writer rule against the running desktop
-  app's data files.
+  embedded backend — no business logic outside `app/`. The settings page
+  (two switches plus the tool list) and the single-writer rule against
+  the running desktop app's data files are in place; what remains is
+  placing the executable inside the installer bundles (see Shipping).
 
 ## Roadmap
 
-1. **v1 (read-only server)** — the operation table and the generated
-   server are done (#308 slice 1). Remaining: shipped in the app bundle,
-   settings toggle, docs. No action RPC reachable.
-2. **v2 (action server)** — `fulcrum_run` behind the off-by-default grant +
-   per-tool allowlist + a user-confirmation badge on every agent-initiated
-   action; audit log of agent-initiated runs.
+1. **v1 (read-only server)** — done (#308): operation table, generated
+   server, settings-page switches, single-writer rule, standalone build.
+2. **v2 (action server)** — done behind the ladder (#308): `run-action`
+   and `snippet-save` need the actions switch plus a per-tool grant, and
+   every write obeys the single-writer rule. Still open: an audit log of
+   agent-initiated runs and a confirmation badge in the desktop panel.
+   Shipping inside the installer bundles waits on Rivet's packager (see
+   Shipping).
 3. **v3 (client)** — MCP servers as FPP2 plugins, gated on the FPP2 proxy
    enforcement stage; the `ai` surface may compose MCP tools, with the same
    "propose, don't dispose" grammar.
