@@ -41,6 +41,7 @@
 (provide current-update-version
          current-update-settings
          default-update-base-url
+         github-update-base-url
          maximum-download-bytes
          update-key-id
          fulcrum-update-configured?
@@ -84,7 +85,16 @@
 ;; fetched from the moving "latest" location. Tests parameterize the
 ;; update-base-url setting at an unreachable local URL instead of touching
 ;; the network.
+;;
+;; dl.jrtx.site is a Cloudflare worker in front of the GitHub release: the
+;; same signed manifest, served from a node that is reachable from mainland
+;; China. The edge is tried first and GitHub remains the fallback; nothing
+;; about trust changes, because the manifest signature and the artifact
+;; SHA-256 are verified whichever host delivered the bytes.
 (define default-update-base-url
+  "https://dl.jrtx.site/turlamai/fulcrum/releases/latest/download")
+
+(define github-update-base-url
   "https://github.com/turlamai/fulcrum/releases/latest/download")
 
 (define maximum-download-bytes (* 512 1024 1024))
@@ -335,6 +345,16 @@
   (and instance
        (equal? (hash-ref (updater-state instance) 'phase) "downloading")))
 
+;; The feed to try first and the one to fall back to. The edge serves the
+;; default and the previously shipped GitHub default (an installation may
+;; have persisted it); any other configured base gets a single attempt.
+(define (feed-pair base-url)
+  (define (normalize u) (string-trim (regexp-replace* #rx"/+$" (string-trim u) "")))
+  (if (member (normalize base-url)
+              (list (normalize default-update-base-url) (normalize github-update-base-url)))
+      (values default-update-base-url github-update-base-url)
+      (values base-url #f)))
+
 ;; Returns a plain hasheq describing the outcome; the backend maps it onto
 ;; the typed UpdateCheck record. Throttling is the backend's job (the
 ;; update-check RPC persists `update-last-check`).
@@ -355,15 +375,25 @@
         (hasheq 'status "error"
                 'message "updates unavailable: no update base URL configured")]
        [else
+        (define-values (first-base fallback-base) (feed-pair base-url))
+        (define (check-on! feed)
+          (define instance (make-fulcrum-updater feed))
+          (set-box! updater-box instance)
+          (updater-check! instance))
         (with-handlers
             ([exn:fail?
               (lambda (e)
                 (state-set! 'phase "error")
                 (state-set! 'message (exn-message e))
                 (hasheq 'status "error" 'message (exn-message e)))])
-          (define instance (make-fulcrum-updater base-url))
-          (set-box! updater-box instance)
-          (updater-check! instance))])]))
+          (with-handlers
+              ([exn:fail?
+                (lambda (e)
+                  (unless fallback-base (raise e))
+                  ;; A check the edge cannot answer is repeated against GitHub.
+                  (with-handlers ([exn:fail? (lambda (_) (raise e))])
+                    (check-on! fallback-base)))])
+            (check-on! first-base)))])]))
 
 ;; ---------- download ----------
 
