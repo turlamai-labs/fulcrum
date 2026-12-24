@@ -39,7 +39,7 @@ jobs:
         shell: bash
         env:
           WINDOWS_SIGNING_MODE: ${{ vars.FULCRUM_WINDOWS_SIGNING_MODE }}
-          # Family credential contract (turlamai/taskly#122 template): macOS
+          # Family credential contract (turlamai-labs/taskly#122 template): macOS
           # releases are production-signed or fail closed, so the five Apple
           # credentials are mandatory before minting an immutable tag.
           DEVELOPER_ID_P12_B64: ${{ secrets.DEVELOPER_ID_P12_B64 }}

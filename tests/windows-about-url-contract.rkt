@@ -13,6 +13,6 @@
 
 (test-case "Windows About report-issue action targets the canonical repository"
   (check-true
-   (string-contains? source "https://github.com/turlamai/fulcrum/issues"))
+   (string-contains? source "https://github.com/turlamai-labs/fulcrum/issues"))
   (check-false
    (string-contains? source "https://github.com/turinglambdaai/fulcrum/issues")))

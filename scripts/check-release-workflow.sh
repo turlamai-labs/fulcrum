@@ -29,7 +29,7 @@ require '(cd public && sha256sum -c SHA256SUMS)'
 require 'Validate independent platform signing modes'
 require 'scripts/check-release-signing-modes.sh "$WINDOWS_SIGNING_MODE"'
 # macOS production signing is secrets-driven (family contract,
-# turlamai/taskly#122): five account-level credentials, ASC_NOTARY notary
+# turlamai-labs/taskly#122): five account-level credentials, ASC_NOTARY notary
 # profile, ad-hoc limited to non-tag builds, tags fail closed without them.
 require "if: matrix.platform == 'macos' && env.MACOS_SIGNING_CONFIGURED == 'true'"
 require "if: matrix.platform == 'windows' && vars.FULCRUM_WINDOWS_SIGNING_MODE == 'authenticode'"

@@ -6,7 +6,7 @@ builds still require successful CI and Product Acceptance on the tagged
 commit, and stable promotion requires the verified exact merged release PR authorization (see release-runbook.md).
 
 macOS production signing is credential-driven (family contract,
-turlamai/taskly#122 template): when the five account-level secrets
+turlamai-labs/taskly#122 template): when the five account-level secrets
 (`DEVELOPER_ID_P12_B64`, `DEVELOPER_ID_P12_PASSWORD`, `ASC_KEY_ID`,
 `ASC_ISSUER_ID`, `ASC_KEY_P8_B64`) are present, every macOS packaging run
 Developer ID-signs, notarizes through the fixed `ASC_NOTARY` keychain
