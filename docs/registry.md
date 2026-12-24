@@ -29,7 +29,7 @@ store with revenue share stays gated per [docs/business.md](business.md)
    the ecosystem's quality and safety story until automated enforcement
    exists (FPP2 staged permissions, [docs/fpp2.md](fpp2.md)).
 
-## Repository layout (`turlamai/fulcrum-gallery`)
+## Repository layout (`turlamai-labs/fulcrum-gallery`)
 
 ```text
 fulcrum-gallery/
@@ -72,10 +72,10 @@ release. The client never parses anything humans edit.
       "protocol": 1,
       "permissions": [],
       "min-app-version": "0.8.0",
-      "homepage": "https://github.com/turlamai/fulcrum-gallery/tree/main/plugins/epoch",
-      "changelog": "https://github.com/turlamai/fulcrum-gallery/blob/main/plugins/epoch/CHANGELOG.md",
+      "homepage": "https://github.com/turlamai-labs/fulcrum-gallery/tree/main/plugins/epoch",
+      "changelog": "https://github.com/turlamai-labs/fulcrum-gallery/blob/main/plugins/epoch/CHANGELOG.md",
       "artifact": {
-        "url": "https://github.com/turlamai/fulcrum-gallery/releases/download/g-2026-10-12/epoch-1.2.0.zip",
+        "url": "https://github.com/turlamai-labs/fulcrum-gallery/releases/download/g-2026-10-12/epoch-1.2.0.zip",
         "sha256": "…",
         "size-bytes": 8123
       }

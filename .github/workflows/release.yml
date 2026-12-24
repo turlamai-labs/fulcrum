@@ -2,7 +2,7 @@ name: Release
 
 # Stable tags require successful CI and Product Acceptance on the tagged
 # commit and explicit stable-promotion approval. macOS production signing is
-# credential-driven (family contract, turlamai/taskly#122 template): with the
+# credential-driven (family contract, turlamai-labs/taskly#122 template): with the
 # five account-level secrets present (DEVELOPER_ID_P12_B64,
 # DEVELOPER_ID_P12_PASSWORD, ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_P8_B64) every
 # macOS run Developer ID-signs, notarizes and staples; without them manual
@@ -133,7 +133,7 @@ jobs:
             arch: arm64
             racket-arch: arm64
     env:
-      # Family credential contract (turlamai/taskly#122 template): production
+      # Family credential contract (turlamai-labs/taskly#122 template): production
       # signing lights up as soon as the account-level secrets exist
       # (Developer ID p12 + App Store Connect API key) and applies to every
       # workflow run that has them. Credential contract:
@@ -174,7 +174,7 @@ jobs:
             rpm desktop-file-utils
       - name: Set up embeddable Racket CS (Linux)
         if: matrix.platform == 'linux'
-        uses: turlamai/rivet/.github/actions/setup-embed-racket@0db8b76396f70dde6d0a9c7935a0bd91d8c066f3
+        uses: turlamai-labs/rivet/.github/actions/setup-embed-racket@0db8b76396f70dde6d0a9c7935a0bd91d8c066f3
       # Racket 9.3 can fail enumerating the Windows ROOT store while building
       # its TLS context (X509*->C on a null cert), which randomly kills
       # `raco pkg install` on the Windows packaging leg (seen on the v0.19.0
@@ -196,7 +196,7 @@ jobs:
       - name: Install Rivet (catalog)
         run: |
           racket -e '(dynamic-require (quote db) #f)' || raco pkg install --auto --no-docs db-lib
-          raco pkg install --auto --no-docs 'https://github.com/turlamai/rivet.git#${{ env.RIVET_PIN }}'
+          raco pkg install --auto --no-docs 'https://github.com/turlamai-labs/rivet.git#${{ env.RIVET_PIN }}'
         shell: bash
       - name: Install WiX (v5; v7 requires EULA acceptance, v5 runs the v4 schema)
         if: matrix.platform == 'windows'
@@ -219,7 +219,7 @@ jobs:
         run: |
           (cd assets && shasum -a 256 -c dmg-background.sha256)
           python3 scripts/check-macos-dmg-layout.py
-      # Family two-step credential supply (turlamai/taskly#122 template).
+      # Family two-step credential supply (turlamai-labs/taskly#122 template).
       # Secrets-driven, so PR jobs and any run without credentials simply
       # skip both steps and fall into the ad-hoc / fail-closed branches below.
       - name: Provision Developer ID certificate
@@ -306,7 +306,7 @@ jobs:
       - name: Release (production signed)
         if: matrix.platform == 'linux' || (matrix.platform == 'macos' && env.MACOS_SIGNING_CONFIGURED == 'true') || (matrix.platform == 'windows' && vars.FULCRUM_WINDOWS_SIGNING_MODE == 'authenticode')
         env:
-          RIVET_UPDATE_BASE_URL: https://github.com/turlamai/fulcrum/releases/download/${{ github.ref_name }}
+          RIVET_UPDATE_BASE_URL: https://github.com/turlamai-labs/fulcrum/releases/download/${{ github.ref_name }}
           RIVET_UPDATE_KEY_ID: ${{ secrets.RIVET_UPDATE_KEY_ID }}
           RIVET_UPDATE_PRIVATE_KEY_PEM: ${{ secrets.RIVET_UPDATE_PRIVATE_KEY }}
           RIVET_WINDOWS_SIGN_PFX_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
@@ -338,7 +338,7 @@ jobs:
       - name: Release (platform no-certificate mode)
         if: (matrix.platform == 'macos' && env.MACOS_SIGNING_CONFIGURED != 'true' && env.IS_TAG_RELEASE != 'true') || (matrix.platform == 'windows' && vars.FULCRUM_WINDOWS_SIGNING_MODE != 'authenticode')
         env:
-          RIVET_UPDATE_BASE_URL: https://github.com/turlamai/fulcrum/releases/download/${{ github.ref_name }}
+          RIVET_UPDATE_BASE_URL: https://github.com/turlamai-labs/fulcrum/releases/download/${{ github.ref_name }}
           RIVET_UPDATE_KEY_ID: ${{ secrets.RIVET_UPDATE_KEY_ID }}
           RIVET_UPDATE_PRIVATE_KEY_PEM: ${{ secrets.RIVET_UPDATE_PRIVATE_KEY }}
           APPIMAGE_EXTRACT_AND_RUN: '1'
@@ -511,7 +511,7 @@ jobs:
       - name: Install Rivet (catalog)
         run: |
           racket -e '(dynamic-require (quote db) #f)' || raco pkg install --auto --no-docs db-lib
-          raco pkg install --auto --no-docs 'https://github.com/turlamai/rivet.git#${{ env.RIVET_PIN }}'
+          raco pkg install --auto --no-docs 'https://github.com/turlamai-labs/rivet.git#${{ env.RIVET_PIN }}'
         shell: bash
       - uses: actions/download-artifact@v4
         with:
@@ -527,7 +527,7 @@ jobs:
           # Manifest URLs are tag-pinned (never re-upload under an existing
           # version URL — hashes are pinned by the signed manifest). The
           # signing key + key id still come from the RIVET_UPDATE_* secrets.
-          RIVET_UPDATE_BASE_URL: https://github.com/turlamai/fulcrum/releases/download/${{ github.ref_name }}
+          RIVET_UPDATE_BASE_URL: https://github.com/turlamai-labs/fulcrum/releases/download/${{ github.ref_name }}
           RIVET_UPDATE_PRIVATE_KEY: ${{ secrets.RIVET_UPDATE_PRIVATE_KEY }}
           RIVET_UPDATE_KEY_ID: ${{ secrets.RIVET_UPDATE_KEY_ID }}
         run: |
