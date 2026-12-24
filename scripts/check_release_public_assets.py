@@ -13,7 +13,6 @@ from pathlib import Path
 
 FIXED_SUFFIXES = (
     "macos-arm64.dmg", "macos-arm64.zip",
-    "macos-x64.dmg", "macos-x64.zip",
     "windows-x64.msi", "windows-x64.zip",
     "linux-arm64.zip", "linux-x64.zip",
     "linux-amd64.deb", "linux-arm64.deb",

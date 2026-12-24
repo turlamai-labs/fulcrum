@@ -19,8 +19,7 @@ Existing launcher, clipboard, plugins and BYOK features remain free. No Pro chec
 ## Install on macOS (developer preview)
 
 Choose your Mac installer from [the latest GitHub Release](https://github.com/turlamai/fulcrum/releases/latest):
-`fulcrum-<version>-macos-arm64.dmg` for Apple Silicon (M-series), or
-`fulcrum-<version>-macos-x64.dmg` for Intel Macs. The versioned asset names are
+`fulcrum-<version>-macos-arm64.dmg` for Apple silicon (M-series) Macs. The versioned asset names are
 canonical; duplicate versionless installers are not published.
 Open the **DMG**, drag **Fulcrum** onto **Applications**, eject the disk image, then launch **Fulcrum from Applications**, not from the mounted installer. The icon on the right in the DMG is an Applications shortcut.
 

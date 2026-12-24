@@ -82,7 +82,7 @@ x64, Windows x64, Linux x64):
    Authenticode trust; macOS ad-hoc exists only for manual dispatch smoke
    builds and must not claim Developer ID notarization;
 4. renames artifacts to the versioned, architecture-suffixed release names
-   (`fulcrum-<version>-macos-<arch>.dmg` / `.zip`,
+   (`fulcrum-<version>-macos-arm64.dmg` / `.zip`,
    `fulcrum-<version>-windows-x64.msi`,
    `fulcrum-<version>-linux-x64.tar.gz`), writes a `.sha256` sidecar per
    artifact, and retains those individual checksum sidecars in the CI artifacts;
@@ -110,7 +110,7 @@ Platform signing policies are independent:
 
 | Platform | Credential-driven state | Opt-in mode |
 | --- | --- | --- |
-| macOS (arm64/x64) | Five family secrets present → Developer ID signed, notarized and stapled; absent → ad-hoc on manual dispatch builds only, **tag pushes fail closed** | No variable switch |
+| macOS (arm64) | Five family secrets present → Developer ID signed, notarized and stapled; absent → ad-hoc on manual dispatch builds only, **tag pushes fail closed** | No variable switch |
 | Windows (x64) | `FULCRUM_WINDOWS_SIGNING_MODE=unsigned`; no paid certificate | `authenticode`, with PFX and timestamp service |
 | Linux (x64/arm64) | Project-owned Ed25519 detached artifact signatures | No developer account required |
 
@@ -202,7 +202,7 @@ python3 scripts/check-macos-dmg-layout.py
 
 The build fails if the artwork cannot be rendered or is not the expected
 1320×800 (2×) PNG; the generated raster is intentionally gitignored.
-Both `macos-arm64` and `macos-x64` run this check, and macOS CI
+The `macos-arm64` package runs this check, and macOS CI
 validates the SVG/raster contract as well.
 
 **Release smoke test on a real macOS machine, both architectures:**
