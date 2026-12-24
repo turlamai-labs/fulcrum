@@ -6,6 +6,8 @@ independently per platform packaging run.
 
 ## [Unreleased]
 
+- File search now follows the launcher’s result limit. On Windows, partial filenames and filters can show copies from different drives before repeats. Windows Search can fill remaining slots even when common folders already have matches.
+
 ## [0.20.1] - 2026-12-23
 
 - On Windows, Check for Updates now opens centered on the display you used, even after you moved or resized the window. It fits the available space at your display scale. Long messages scroll while the action buttons stay visible.
