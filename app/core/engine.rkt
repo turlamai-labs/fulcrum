@@ -75,7 +75,7 @@
 
 (struct engine
   (apps-index apps-prepared clipboard snippets quicklinks bindings plugins syscmds recents-path recents recents-lock max-results file-index-path file-catalog-roots file-catalog-worker file-catalog-lock file-catalog-nudge file-catalog-live catalog-arm-thread catalog-arm-stop workflows
-   file-search-os file-platform-search file-platform file-last-miss prefs hidden-apps favorites-path favorites)
+   file-search-os file-platform-search file-platform file-last-pass prefs hidden-apps favorites-path favorites)
   #:mutable)
 
 ;; Preferences (#241). The engine holds no settings manager — the backend
@@ -113,9 +113,9 @@
 ;; their hosts do not repaint on a revision nudge.
 (define file-platform-debounce-seconds 0.6)
 
-;; Retain one terminal miss briefly across revision-triggered repaints.
+;; Retain the last completed pass briefly across revision-triggered repaints.
 ;; Always check the live catalog first so a newly indexed file wins.
-(struct file-miss (text status until))
+(struct file-pass (text status until))
 (struct file-platform-worker (pending active thread custodian) #:mutable)
 
 (define (engine-schedule-file-platform! engine text visible)
@@ -124,12 +124,12 @@
    (engine-file-catalog-lock engine)
    (lambda ()
      (define worker (unbox (engine-file-platform engine)))
-     (define last (unbox (engine-file-last-miss engine)))
+     (define last (unbox (engine-file-last-pass engine)))
      (define active (and worker (file-platform-worker-active worker)))
      (cond
-       [(and last (null? visible) (equal? text (file-miss-text last))
-             (< (current-inexact-monotonic-milliseconds) (file-miss-until last)))
-        (file-miss-status last)]
+       [(and last (equal? text (file-pass-text last))
+             (< (current-inexact-monotonic-milliseconds) (file-pass-until last)))
+        (file-pass-status last)]
        [(and active (equal? text (car active))
              (not (sync/timeout 0 (semaphore-peek-evt (cdr active)))))
         'pending]
@@ -137,7 +137,7 @@
         ;; The serial worker must not let a slow prefix crawl hold the final
         ;; filename behind a full PowerShell timeout. Never interrupt a
         ;; same-text repaint, or another engine's independent search.
-        (set-box! (engine-file-last-miss engine) #f)
+        (set-box! (engine-file-last-pass engine) #f)
         (when (and active (not (equal? text (car active))))
           (semaphore-post (cdr active)))
         (set-box! (file-platform-worker-pending worker) request)
@@ -145,7 +145,7 @@
        [else
         (define custodian (make-custodian))
         (define worker (file-platform-worker (box request) #f #f custodian))
-        (set-box! (engine-file-last-miss engine) #f)
+        (set-box! (engine-file-last-pass engine) #f)
         (set-box! (engine-file-platform engine) worker)
         (set-file-platform-worker-thread!
          worker
@@ -183,7 +183,7 @@
          (with-handlers ([exn:fail? (lambda (_) (file-search-result '() 'unavailable #f))])
            (parameterize ([current-file-pass-cancel (semaphore-peek-evt cancel)])
              ((engine-file-platform-search engine)
-              text 8 #:os (engine-file-search-os engine)
+              text (engine-max-results engine) #:os (engine-file-search-os engine)
               #:index-path (engine-file-index-path engine)
               #:catalog-ready? (engine-catalog-ready? engine)))))
        (define repaint?
@@ -195,12 +195,12 @@
             (cond
               [(or (not (eq? worker (unbox slot))) (unbox pending)
                    (sync/timeout 0 (semaphore-peek-evt cancel))) #f]
-              [(and (null? visible) (null? hits))
-               (set-box! (engine-file-last-miss engine)
-                         (file-miss text (file-search-result-status search)
-                                    (+ (current-inexact-monotonic-milliseconds) 3000)))
-               #t]
-              [else (and (pair? hits) (not (equal? hits visible)))]))))
+              [else
+               (set-box! (engine-file-last-pass engine)
+                         (file-pass text (file-search-result-status search)
+                                     (+ (current-inexact-monotonic-milliseconds) 3000)))
+               (or (and (null? visible) (null? hits))
+                   (and (pair? hits) (not (equal? hits visible))))]))))
        ;; Never call into the host under the lock. A completed miss also
        ;; needs a repaint to replace the pending row with a final answer.
        (when repaint?
@@ -1065,7 +1065,8 @@
                    (lambda (_) (list (notice "File index unavailable" "Type file index to check progress")))])
     (define filter (compile-file-query text))
     (engine-start-file-catalog! engine)
-    (define page (query-catalog (engine-file-index-path engine) filter))
+    (define page (query-catalog (engine-file-index-path engine) filter
+                                #:limit (engine-max-results engine)))
     (define files
       (for/list ([hit (in-list (query-page-hits page))])
         (result "file.open" (car hit) (cdr hit) "File" (cdr hit) "doc" ""
@@ -1110,7 +1111,7 @@
                (define search
                  ((engine-file-platform-search engine)
                   text
-                  8
+                  (engine-max-results engine)
                   #:os (engine-file-search-os engine)
                   #:index-path (engine-file-index-path engine)
                   #:catalog-ready? (engine-catalog-ready? engine)
@@ -1123,7 +1124,7 @@
                (define pass
                  (and background? (>= (string-length text) 2)
                       (memq status '(ok deferred))
-                      (< (length (file-search-result-hits search)) 8)
+                      (< (length (file-search-result-hits search)) (engine-max-results engine))
                       (engine-schedule-file-platform! engine text (file-search-result-hits search))))
                (case (if (eq? status 'deferred)
                          (case pass

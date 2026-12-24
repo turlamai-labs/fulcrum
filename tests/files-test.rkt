@@ -186,7 +186,9 @@
   ;; Local known folders precede the optional, sometimes-hung OLE DB index.
   (check-true (string-contains? script "GetFolderPath('MyDocuments')"))
   (check-true (string-contains? script "OneDriveConsumer"))
-  (check-true (string-contains? script "if($out.Count -eq 0){try{"))
+  (check-true (< (string-find script "$known;$out=@();try{")
+                 (string-find script "SYSTEMINDEX")))
+  (check-true (string-contains? script "if($known.Count -eq 0 -and $out.Count -eq 0){"))
   (check-true (< (string-find script "System.FileName = '$qs'")
                  (string-find script "CONTAINS(System.FileName,")))
   (check-true (string-contains? script "CONTAINS(System.FileName,"))
@@ -487,12 +489,7 @@
       (check-not-false (sync/timeout 1 (thread-dead-evt blocked-worker))))
     (lambda () (delete-directory/files dir))))
 
-(test-case "a ready live catalog answers find queries without spawning the platform tool"
-  ;; Once the catalog is fully scanned (the watcher keeps it live) it is
-  ;; the authoritative source on Windows: spawning powershell.exe per
-  ;; query added seconds of latency for coverage the catalog already
-  ;; holds — the Everything-level instant bar. A thin or still-scanning
-  ;; catalog keeps the platform stage.
+(test-case "a full ready page skips the platform tool but a thin one merges Windows Search"
   (define dir (make-temporary-file "fulcrum-fast-path-~a" 'directory))
   (define index-path (build-path dir "index.sqlite3"))
   (dynamic-wind
@@ -508,22 +505,29 @@
                "/home/me/report.md\n")
        #:index-path index-path)
       (define platform-ran? #f)
-      (define instant
+      (define (lookup limit)
         (file-search/status
-         "report" 8
+         "report" limit
          #:os 'windows
          #:resolve (lambda (program) (and (string=? program "powershell.exe") program))
          #:run (lambda (_program _args #:timeout-ms [_timeout-ms 9000]
                                        #:cancel-evt [_cancel-evt never-evt])
                  (set! platform-ran? #t)
-                 "file:///C:/Users/me/platform-report.txt\n")
+                 (string-append "C:\\Users\\me\\report.txt\r\n"
+                                "file:///c:/users/me/REPORT.txt\r\n"
+                                "file:///D:/work/report.txt\r\n"))
          #:index-path index-path
          #:catalog-ready? #t))
-      (check-false platform-ran? "the platform tool must not spawn on a ready catalog")
-      (check-equal? (file-search-result-status instant) 'ok)
+      (define instant (lookup 1))
+      (check-false platform-ran? "the platform tool must not spawn on a full ready page")
       (check-equal? (file-search-result-backend instant) 'fulcrum-index)
-      (check-equal? (file-search-result-hits instant)
-                    '(("report.md" . "/home/me/report.md")))
+      (check-equal? (file-search-result-hits instant) '(("report.md" . "/home/me/report.md")))
+      (define more (lookup 8))
+      (check-true platform-ran?)
+      (check-equal? (length (file-search-result-hits more)) 3)
+      (check-not-false (member '("report.txt" . "D:\\work\\report.txt")
+                               (file-search-result-hits more)))
+      (set! platform-ran? #f)
       ;; A still-scanning catalog keeps the platform stage: the local
       ;; answers are partial and the OS index fills the gaps.
       (define scanning
@@ -892,6 +896,8 @@
           (sleep 0.02)
           (wait (sub1 remaining))))
       (check-false (unbox (engine-file-platform engine)))
+      (find-rows engine "find report")
+      (check-false (sync/timeout 1 done) "a repaint must reuse the completed pass")
       (check-equal? nudges 0))
     (lambda () (engine-stop! engine))))
 
@@ -1073,3 +1079,33 @@
   (check-equal? (rank-file-hits "main.c" hits 1) (list c1))
   (check-equal? (rank-file-hits "main.c" hits 0) '())
   (check-equal? (rank-file-hits "main.c" hits 4) (list c1 d c2 backup)))
+
+(test-case "Windows filename fragments fill the configured page across drives"
+  (define dir (make-temporary-file "drive-fragment-~a" 'directory))
+  (define db (build-path dir "catalog.sqlite"))
+  (define e (make-engine #:clipboard-store #f #:snippet-store #f #:plugin-manager #f
+                         #:file-search-os 'windows #:file-index-path db #:max-results 12))
+  (define peer "D:\\固件\\src\\MAIN.C")
+  (define third "z:\\work\\main.c")
+  (define (paths text)
+    (for/list ([row (in-list (engine-search e (string-append "find " text)))]
+               #:when (equal? (car row) "file.open"))
+      (list-ref row 4)))
+  (dynamic-wind void
+    (lambda ()
+      (check-true
+       (file-index-upsert-hits!
+        db (append (for/list ([i (in-range 320)])
+                     (cons "main.c" (format "C:\\src~a\\main.c" i)))
+                   (list (cons "MAIN.C" peer) (cons "main.c" third)))))
+      (for* ([limit '(12 5)] [q '("main.c" "main" "mai" "ain" "glob:mai*.c" "literal:ain")])
+        (set-engine-max-results! e limit)
+        (define page (paths q))
+        (check-equal? (length (remove-duplicates page)) limit q)
+        (check-not-false (member peer page) q)
+        (check-not-false (member third page) q))
+      (check-equal? (paths "in:D:/固件 ext:c") (list peer))
+      (check-false (member peer (paths "glob:mai*.c exclude:D:/固件")))
+      (check-true (andmap (lambda (path) (string-prefix? path "C:"))
+                          (paths "in:C:/ ext:c"))))
+    (lambda () (engine-stop! e) (delete-directory/files dir))))

@@ -1,7 +1,7 @@
 #lang racket/base
 ;; Opt-in indexed file queries. No user-supplied pattern goes to a shell,
 ;; SQL expression or backtracking regexp VM.
-(require db racket/list racket/string "path-normalize.rkt")
+(require db racket/list racket/string "path-normalize.rkt" (only-in "file-index.rkt" file-index-page))
 (provide advanced-query? compile-file-query query-catalog
          (struct-out file-filter) (struct-out query-page))
 
@@ -147,7 +147,7 @@
                    (match? (string-foldcase (if path? (normalize path) name)))))))
    scope prefix))
 
-(define (query-catalog path filter #:cancel [cancel never-evt] #:budget-ms [budget 80])
+(define (query-catalog path filter #:limit [limit 8] #:cancel [cancel never-evt] #:budget-ms [budget 80])
   (define deadline (+ (current-inexact-monotonic-milliseconds) budget))
   (define (stop?) (or (sync/timeout 0 cancel) (>= (current-inexact-monotonic-milliseconds) deadline)))
   (cond
@@ -162,7 +162,7 @@
          (define prefix (file-filter-prefix filter))
          (define scope (file-filter-scope filter))
          (define seen (make-hash))
-         (define (full?) (or (stop?) (>= visited 4096) (>= (length hits) 8)))
+         (define (full?) (or (stop?) (>= visited 4096) (>= (length hits) limit)))
          (define (scan rows)
            (for ([(name filename) rows] #:break (full?))
              (set! visited (add1 visited))
@@ -194,5 +194,14 @@
               (scan-path (string-downcase drive))]
              [scope (scan-path "\\\\")]
              [else (scan (in-query conn "SELECT name,path FROM files ORDER BY path LIMIT 4096" #:fetch 64))]))
-         (query-page (reverse hits) (or (= visited 4096) (>= (length hits) 8) (and (stop?) #t))))
+         ;; A scoped search cannot gain matches from a different drive.
+         (define page
+           (if scope
+               (reverse hits)
+               (file-index-page conn (reverse hits) limit
+                                #:stop? (lambda () (or (stop?) (>= visited 4096)))
+                                #:accept? (lambda (hit)
+                                            (set! visited (add1 visited))
+                                            ((file-filter-matches? filter) (car hit) (cdr hit))))))
+         (query-page page (or (= visited 4096) (>= (length hits) limit) (and (stop?) #t))))
        (lambda () (disconnect conn)))]))

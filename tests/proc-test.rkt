@@ -76,3 +76,14 @@
 ;; deadlock run-command (parent waited for exit, child blocked on write)
 ;; and every large file search timed out.  The portable test above covers both
 ;; stdout and stderr on all three supported hosts.
+
+(test-case "a stalled Windows search keeps only newline-terminated paths"
+  (define output
+    (run-command/complete-lines
+     "racket" (list "-e" "(begin (display \"a.txt\\r\\nb.txt\\r\\npartial\") (flush-output) (sleep 30))")
+     #:timeout-ms 3500 #:cancel-evt never-evt))
+  (check-equal? output "a.txt\r\nb.txt\r\n")
+  (check-equal? (run-command/complete-lines
+                 "racket" (list "-e" "(sleep 30)")
+                 #:timeout-ms 3500 #:cancel-evt always-evt)
+                'cancelled))

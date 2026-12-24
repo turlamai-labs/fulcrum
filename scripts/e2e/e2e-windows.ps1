@@ -413,6 +413,9 @@ try {
     $sourceDir = Join-Path $fixtureDir ("fc-" + [guid]::NewGuid().ToString("N").Substring(0,8))
     $sourcePath = Join-Path $sourceDir "main.c"
     $secondSourceDir = $null
+    $fragment = "fcdup$PID"
+    $duplicateName = "$fragment-source.c"
+    $copyDirs = @()
     $warmCreated = $false
     $warmPath = Join-Path $fixtureDir $warmName
     $initialPanelHeight = $window.Current.BoundingRectangle.Height
@@ -441,6 +444,17 @@ try {
         Set-Content -LiteralPath $warmPath -Value 'warm activation fixture' -Encoding utf8
         New-Item -ItemType Directory -Path $sourceDir -ErrorAction Stop | Out-Null
         Set-Content -LiteralPath $sourcePath -Value 'int main(void) { return 0; }' -Encoding ascii
+        if ($secondSourceDir) {
+            # Fill more than one page with shallow paths on the second
+            # drive. The deeper Downloads copy must still be visible.
+            Set-Content -LiteralPath (Join-Path $sourceDir $duplicateName) -Value 'home' -Encoding ascii
+            foreach ($n in 1..13) {
+                $copyDir = Join-Path $secondSourceDir "copy-$n"
+                New-Item -ItemType Directory -Path $copyDir -ErrorAction Stop | Out-Null
+                $copyDirs += $copyDir
+                Set-Content -LiteralPath (Join-Path $copyDir $duplicateName) -Value 'peer' -Encoding ascii
+            }
+        }
         $query.SetFocus()
         [System.Windows.Forms.SendKeys]::SendWait('^a')
         $sourceTimer = [Diagnostics.Stopwatch]::StartNew()
@@ -463,6 +477,16 @@ try {
                     (Find-ByNameFragment $list (Split-Path $secondSourceDir -Leaf))
             } -TimeoutSeconds 75)
             Write-Output "e2e: main.c simultaneous matches on home volume and $warmRoot"
+            $query.SetFocus()
+            [System.Windows.Forms.SendKeys]::SendWait('^a')
+            [System.Windows.Forms.SendKeys]::SendWait("find $fragment")
+            [void](Wait-Until 'both volumes visible for an incomplete filename' {
+                $list = Find-ById $window 'ResultsList'
+                $list -and (Find-ByNameFragment $list $duplicateName) -and
+                    (Find-ByNameFragment $list (Split-Path $sourceDir -Leaf)) -and
+                    (Find-ByNameFragment $list (Split-Path $secondSourceDir -Leaf))
+            } -TimeoutSeconds 75)
+            Write-Output "e2e: partial filename simultaneous matches on home volume and $warmRoot"
         }
         Write-Output "e2e: find main.c matched the fixture without retyping in $($sourceTimer.ElapsedMilliseconds) ms"
         Set-Content -LiteralPath $fixturePath -Value 'packaged search fixture' -Encoding utf8
@@ -549,6 +573,11 @@ try {
         throw
     } finally {
         Remove-Item -LiteralPath $sourcePath -Force -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath (Join-Path $sourceDir $duplicateName) -Force -ErrorAction SilentlyContinue
+        foreach ($copyDir in $copyDirs) {
+            Remove-Item -LiteralPath (Join-Path $copyDir $duplicateName) -Force -ErrorAction SilentlyContinue
+            [System.IO.Directory]::Delete($copyDir, $false)
+        }
         if ([System.IO.Directory]::Exists($sourceDir)) {
             [System.IO.Directory]::Delete($sourceDir, $false)
         }

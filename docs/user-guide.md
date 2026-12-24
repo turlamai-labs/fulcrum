@@ -224,6 +224,8 @@ applied to whatever window was in front before you summoned Fulcrum.
 
 ### Find files
 
+File searches follow the launcher's result limit. On Windows, when several indexed files share a name, Fulcrum shows a match from each available drive before more copies from the same drive, as space permits. This also works with a partial name such as `find mai`. To narrow the search, try `find in:"D:\Work" literal:mai`.
+
 For indexed files, try `find glob:main*.c`, `find re:^main ext:c` or `find literal:main in:"/home/me/project"`. Filters are case insensitive for filenames. Use one expression of up to 128 characters. The regex subset excludes groups and alternation. Partial results mean a scan or result limit was reached. Narrow the filename prefix or directory. Folders are not indexed by this mode. Use one absolute `in:` directory and repeat `exclude:` to omit subtrees. Exclusions take priority. Quote paths containing spaces and use the on-disk spelling for the narrowest scan. For example, `find in:"D:\My Project" ext:c exclude:"D:\My Project\build"` skips generated files in that build directory. Drive paths and UNC shares accept either slash style.
 
 `find invoice` searches file names using the platform index: Spotlight
