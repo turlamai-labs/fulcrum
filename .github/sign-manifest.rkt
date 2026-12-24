@@ -11,7 +11,7 @@
 ;;   UPDATE_PUBLIC_DER         path to the matching public key (DER)
 ;; The release installers must exist under release/ (named as the release
 ;; pipeline produces them: fulcrum-<version>-macos-arm64.zip,
-;; fulcrum-<version>-macos-x64.zip, fulcrum-<version>-windows-x64.msi,
+;; fulcrum-<version>-windows-x64.msi,
 ;; fulcrum-<version>-linux-x64.tar.gz, fulcrum-<version>-linux-arm64.tar.gz,
 ;; fulcrum-<version>-linux-x86_64.AppImage, and
 ;; fulcrum-<version>-linux-aarch64.AppImage). The URLs written into the
@@ -89,8 +89,6 @@
                    (filter values
                            (list (artifact-for (format "fulcrum-~a-macos-arm64.zip" version)
                                                'macos 'arm64 'zip)
-                                 (artifact-for (format "fulcrum-~a-macos-x64.zip" version)
-                                               'macos 'x64 'zip)
                                  (artifact-for (format "fulcrum-~a-windows-x64.msi" version)
                                                'windows 'x64 'msi)
                                  ;; Keep tar.gz first for portable/manual installs.

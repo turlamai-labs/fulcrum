@@ -294,6 +294,7 @@ The existing tag is unchanged. It includes the changes listed under
 
 ### Changed
 
+- Intel macOS is dropped: macOS is Apple silicon only, so releases, acceptance and the macOS update end-to-end gate no longer build or ship the `macos-x64` package, and the update feed carries the arm64 package alone.
 - The updater now runs on `rivet/distribution`'s managed `make-updater` state
   machine: candidate selection, the download worker, the stall/total
   watchdog, cancellation and the terminal state are shared family code.
