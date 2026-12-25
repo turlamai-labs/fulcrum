@@ -140,8 +140,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Set up Racket CS 9.3
-        if: runner.os != 'macOS'
-        if: matrix.platform == 'linux'
+        if: (matrix.platform == 'linux') && runner.os != 'macOS'
         uses: Bogdanp/setup-racket@v1.15
         with:
           architecture: ${{ matrix.racket-arch }}
@@ -164,8 +163,7 @@ jobs:
             echo "$HOME/tools/openssl/bin" >> "$GITHUB_PATH"
           fi
       - name: Install Racket
-        if: runner.os != 'macOS'
-        if: matrix.platform != 'linux'
+        if: (matrix.platform != 'linux') && runner.os != 'macOS'
         uses: Bogdanp/setup-racket@v1.15
         with:
           version: stable
