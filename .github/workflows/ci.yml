@@ -33,7 +33,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest]
     steps:
       - uses: actions/checkout@v4
       - name: Install Racket (CS)
@@ -208,21 +208,62 @@ jobs:
           test -f .rivet/stage/runtime/racket.boot
           test -f .rivet/stage/res/core.zo
 
+  backend-macos:
+    # The macOS leg of `backend`, on the shared macOS runner: the VM cannot
+    # reach download.racket-lang.org, so setup-racket is replaced there.
+    name: Backend tests (macOS)
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false
+    runs-on: [self-hosted, macos-vmpal]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Use Racket on the shared macOS runner
+        uses: turlamai-labs/infra-check/.github/actions/vmpal-racket@main
+        with:
+          packages: mcp-stdio
+      - name: Install Rivet (catalog)
+        run: |
+          racket -e '(dynamic-require (quote db) #f)' || raco pkg install --auto --no-docs db-lib
+          raco pkg install --auto --no-docs 'https://github.com/turlamai-labs/rivet.git#${{ env.RIVET_PIN }}'
+          # Agent entry point: mcp-stdio serves the Keel operation table
+          # (keel itself already comes with Rivet). The catalog mirrors git
+          # main with a delay, so install from the repository.
+          raco pkg install --auto --no-docs https://github.com/turlamai-labs/mcp-stdio.git
+        shell: bash
+      - name: Schema baseline is compatible
+        run: raco rivet schema check rivet-schema.json --json
+        shell: bash
+      - name: Verify release version alignment
+        run: bash scripts/check-release-version.sh
+        shell: bash
+      - name: Compile backend
+        run: |
+          set -euo pipefail
+          for module in app/core/*.rkt; do
+            raco make "$module"
+          done
+          raco make app/update.rkt app/backend.rkt app/agent/operations.rkt
+        shell: bash
+      - name: Gallery data is fresh
+        run: racket scripts/gen-gallery.rkt --check
+        shell: bash
+      - name: Run tests
+        run: raco test tests/
+        shell: bash
+
   macos-host:
     # Authoritative host graph, matching release/acceptance without signing.
     # Source-by-source swift-frontend checks cannot resolve cross-file symbols,
     # the generated client, Rivet packages, or the embedded Racket framework.
     name: macOS host (official build)
     needs: dmg-background
-    runs-on: macos-latest
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false
+    runs-on: [self-hosted, macos-vmpal]
     steps:
       - uses: actions/checkout@v4
-      - name: Install Racket (CS)
-        uses: Bogdanp/setup-racket@v1.15
+      - name: Use Racket on the shared macOS runner
+        uses: turlamai-labs/infra-check/.github/actions/vmpal-racket@main
         with:
-          version: stable
-          distribution: full
-          architecture: arm64
+          packages: mcp-stdio
       - name: Install Rivet (catalog)
         run: |
           racket -e '(dynamic-require (quote db) #f)' || raco pkg install --auto --no-docs db-lib
