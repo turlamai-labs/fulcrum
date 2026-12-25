@@ -110,12 +110,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: [self-hosted, macos-vmpal]
+          - os: macos-latest
             platform: macos
             arch: arm64
             racket-arch: arm64
           # Intel macs stay on the family matrix (taskly ships the same pair);
           # macos-15-intel is the last Intel runner generation.
+          - os: macos-15-intel
             platform: macos
             arch: x64
             racket-arch: x64
@@ -145,7 +146,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Set up Racket CS 9.3
-        if: runner.os != 'macOS'
         if: matrix.platform == 'linux'
         uses: Bogdanp/setup-racket@v1.15
         with:
@@ -153,23 +153,7 @@ jobs:
           distribution: full
           variant: CS
           version: '9.3'
-      - name: Use Racket on the shared macOS runner
-        if: runner.os == 'macOS'
-        shell: bash
-        run: |
-          # Racket is preinstalled in the VMPal macOS virtual machine.
-          version="9.3"
-          case "$version" in stable|current) version=9.3 ;; esac
-          echo "$HOME/tools/racket-$version/bin" >> "$GITHUB_PATH"
-          if [ -d "$HOME/tools/cmake/CMake.app/Contents/bin" ]; then
-            echo "$HOME/tools/cmake/CMake.app/Contents/bin" >> "$GITHUB_PATH"
-          fi
-          # The system openssl is LibreSSL without Ed25519.
-          if [ -d "$HOME/tools/openssl/bin" ]; then
-            echo "$HOME/tools/openssl/bin" >> "$GITHUB_PATH"
-          fi
       - name: Install Racket
-        if: runner.os != 'macOS'
         if: matrix.platform != 'linux'
         uses: Bogdanp/setup-racket@v1.15
         with:
@@ -179,21 +163,6 @@ jobs:
           # builds under Rosetta and ships an x86_64 app (the PodLens
           # release shipped exactly that bug).
           architecture: ${{ matrix.racket-arch }}
-      - name: Use Racket on the shared macOS runner
-        if: runner.os == 'macOS'
-        shell: bash
-        run: |
-          # Racket is preinstalled in the VMPal macOS virtual machine.
-          version="stable"
-          case "$version" in stable|current) version=9.3 ;; esac
-          echo "$HOME/tools/racket-$version/bin" >> "$GITHUB_PATH"
-          if [ -d "$HOME/tools/cmake/CMake.app/Contents/bin" ]; then
-            echo "$HOME/tools/cmake/CMake.app/Contents/bin" >> "$GITHUB_PATH"
-          fi
-          # The system openssl is LibreSSL without Ed25519.
-          if [ -d "$HOME/tools/openssl/bin" ]; then
-            echo "$HOME/tools/openssl/bin" >> "$GITHUB_PATH"
-          fi
       - name: Install Linux toolchain
         if: matrix.platform == 'linux'
         run: |
