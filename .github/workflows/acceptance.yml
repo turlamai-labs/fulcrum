@@ -87,25 +87,31 @@ jobs:
           if-no-files-found: warn
 
   macos:
-    name: macOS packaged SwiftUI acceptance (${{ matrix.arch }})
-    runs-on: ${{ matrix.runner }}
+    name: macOS packaged SwiftUI acceptance (arm64)
+    # The shared macOS runner lives in a self-hosted virtual machine.
+    runs-on: [self-hosted, macos-vmpal]
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false
     timeout-minutes: 35
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - runner: macos-15
-            arch: arm64
-          - runner: macos-15-intel
-            arch: x64
     steps:
       - uses: actions/checkout@v4
-      - uses: Bogdanp/setup-racket@v1.15
-        with:
-          version: '9.3'
-          architecture: ${{ matrix.arch }}
-          distribution: full
-          variant: CS
+      - name: Use Racket on the shared macOS runner
+        shell: bash
+        run: |
+          # Racket is preinstalled in the VMPal macOS virtual machine; packages
+          # an earlier job linked into its workspace are removed first.
+          echo "$HOME/tools/racket-9.3/bin" >> "$GITHUB_PATH"
+          if [ -d "$HOME/tools/cmake/CMake.app/Contents/bin" ]; then
+            echo "$HOME/tools/cmake/CMake.app/Contents/bin" >> "$GITHUB_PATH"
+          fi
+          # The system openssl is LibreSSL without Ed25519.
+          if [ -d "$HOME/tools/openssl/bin" ]; then
+            echo "$HOME/tools/openssl/bin" >> "$GITHUB_PATH"
+          fi
+          for scope in installation user; do
+            for pkg in rivet mcp-stdio; do
+              "$HOME/tools/racket-9.3/bin/raco" pkg uninstall --force --batch --no-setup --scope "$scope" "$pkg" >/dev/null 2>&1 || true
+            done
+          done
       - name: Install pinned Rivet and dependencies
         run: |
           racket -e '(dynamic-require (quote db) #f)' || raco pkg install --auto --no-docs db-lib
@@ -119,7 +125,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: fulcrum-acceptance-macos-${{ matrix.arch }}
+          name: fulcrum-acceptance-macos-arm64
           path: .rivet/acceptance/
           if-no-files-found: warn
 
