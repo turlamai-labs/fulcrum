@@ -217,9 +217,20 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Use Racket on the shared macOS runner
-        uses: turlamai-labs/infra-check/.github/actions/vmpal-racket@main
-        with:
-          packages: mcp-stdio
+              if: runner.os == 'macOS'
+              shell: bash
+              run: |
+                # Racket is preinstalled in the VMPal macOS virtual machine; packages
+                # an earlier job linked into its workspace are removed first.
+                echo "$HOME/tools/racket-9.3/bin" >> "$GITHUB_PATH"
+                if [ -d "$HOME/tools/cmake/CMake.app/Contents/bin" ]; then
+                  echo "$HOME/tools/cmake/CMake.app/Contents/bin" >> "$GITHUB_PATH"
+                fi
+                for scope in installation user; do
+                  for pkg in rivet mcp-stdio; do
+                    raco pkg uninstall --force --batch --no-setup --scope "$scope" "$pkg" >/dev/null 2>&1 || true
+                  done
+                done
       - name: Install Rivet (catalog)
         run: |
           racket -e '(dynamic-require (quote db) #f)' || raco pkg install --auto --no-docs db-lib
@@ -261,9 +272,20 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Use Racket on the shared macOS runner
-        uses: turlamai-labs/infra-check/.github/actions/vmpal-racket@main
-        with:
-          packages: mcp-stdio
+              if: runner.os == 'macOS'
+              shell: bash
+              run: |
+                # Racket is preinstalled in the VMPal macOS virtual machine; packages
+                # an earlier job linked into its workspace are removed first.
+                echo "$HOME/tools/racket-9.3/bin" >> "$GITHUB_PATH"
+                if [ -d "$HOME/tools/cmake/CMake.app/Contents/bin" ]; then
+                  echo "$HOME/tools/cmake/CMake.app/Contents/bin" >> "$GITHUB_PATH"
+                fi
+                for scope in installation user; do
+                  for pkg in rivet mcp-stdio; do
+                    raco pkg uninstall --force --batch --no-setup --scope "$scope" "$pkg" >/dev/null 2>&1 || true
+                  done
+                done
       - name: Install Rivet (catalog)
         run: |
           racket -e '(dynamic-require (quote db) #f)' || raco pkg install --auto --no-docs db-lib
