@@ -794,10 +794,8 @@ jobs:
           assets="$(printf '%s\n' "$release_json" | jq -r '.assets[].name')"
           required=(
             "fulcrum-${version}-macos-arm64.dmg" \
-            "fulcrum-${version}-macos-x64.dmg" \
             "fulcrum-${version}-windows-x64.msi" \
             "fulcrum-${version}-macos-arm64.zip" \
-            "fulcrum-${version}-macos-x64.zip" \
             "fulcrum-${version}-windows-x64.zip" \
             "fulcrum-${version}-linux-arm64.zip" \
             "fulcrum-${version}-linux-x64.zip" \
