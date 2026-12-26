@@ -8,7 +8,7 @@ Press one key. Everything on your computer is within reach.
 
 ## Install and first launch on macOS
 
-1. Download the **.dmg installer**, not the portable **.zip** (the ZIP is primarily for the signed in-app update feed). Select `arm64` for Apple Silicon M-series Macs and `x64` for Intel Macs. Only use the [official releases page](https://github.com/turlamai-labs/fulcrum/releases/latest).
+1. Download the **.dmg installer**, not the portable **.zip** (the ZIP is primarily for the signed in-app update feed). Select `arm64` for Apple Silicon M-series Macs and `x64` for Intel Macs. Use the [product page](https://fulcrum.jrtx.site/), which serves installers through `dl.jrtx.site`; [GitHub Releases](https://github.com/turlamai-labs/fulcrum/releases/latest) is the fallback and carries the release notes.
 2. Double-click the DMG, then **drag Fulcrum.app onto the Applications icon** in the Finder window. If prompted to replace an earlier copy, close that copy first. Wait for copying to finish and eject the DMG.
 3. Launch **Applications → Fulcrum**. It runs from the menu bar even when its search panel is hidden; summon it with <kbd>⌥</kbd>+<kbd>Space</kbd> or the fallback configured hotkey.
 4. If a feature needs Accessibility (for example paste into the previous app), macOS may ask you to enable Fulcrum in **System Settings → Privacy & Security → Accessibility**. Grant the permission only when you intend to use that feature.
@@ -21,7 +21,7 @@ Press one key. Everything on your computer is within reach.
 
 ## Install on Windows (developer preview)
 
-1. Download the **.msi installer** from the [official releases page](https://github.com/turlamai-labs/fulcrum/releases/latest): `fulcrum-<version>-windows-x64.msi`. Windows builds ship for x64 only — there is no ARM64 package yet. A portable **.zip** rides alongside (same payload as the MSI, minus the installer).
+1. Download the **.msi installer** from the [product page](https://fulcrum.jrtx.site/), which serves installers through `dl.jrtx.site` ([GitHub Releases](https://github.com/turlamai-labs/fulcrum/releases/latest) is the fallback and carries the release notes): `fulcrum-<version>-windows-x64.msi`. Windows builds ship for x64 only — there is no ARM64 package yet. A portable **.zip** rides alongside (same payload as the MSI, minus the installer).
 2. Run the MSI. It installs per machine: Windows asks for administrator approval (UAC), the files land in Program Files, and a **Fulcrum** shortcut is created in the Start menu (a desktop shortcut too).
 3. Launch **Fulcrum from the Start menu**. It stays in the tray while its search panel is hidden; summon it with <kbd>Alt</kbd>+<kbd>Space</kbd> or the fallback configured hotkey.
 4. If you would rather not install anything, extract the portable ZIP and run `RivetHost.exe` from the extracted folder. Nothing is added to the Start menu or the registry.
@@ -34,7 +34,7 @@ Press one key. Everything on your computer is within reach.
 
 ## Install on Linux (developer preview)
 
-Pick the format that matches your distribution on the [official releases page](https://github.com/turlamai-labs/fulcrum/releases/latest):
+Pick the format that matches your distribution on the [product page](https://fulcrum.jrtx.site/), which serves installers through `dl.jrtx.site` ([GitHub Releases](https://github.com/turlamai-labs/fulcrum/releases/latest) is the fallback):
 
 - **.deb** — Debian, Ubuntu and derivatives (`amd64`, `arm64`):
 
@@ -531,7 +531,7 @@ Desktop developer previews for macOS, Windows and Linux. Permission and shortcut
 
 Step-by-step install guides: [macOS](#install-and-first-launch-on-macos) · [Windows](#install-on-windows-developer-preview) · [Linux](#install-on-linux-developer-preview).
 
-Use [official Releases](https://github.com/turlamai-labs/fulcrum/releases), select an explicitly listed OS/architecture asset, read its release notes and check supplied checksums. An absent asset/platform is not a delivery promise. Preview builds may lack publisher signing or notarization; do not disable system-wide security protections to install them.
+Download from the [product page](https://fulcrum.jrtx.site/), which serves the files through `dl.jrtx.site`, or from [official Releases](https://github.com/turlamai-labs/fulcrum/releases) when that host is unreachable; select an explicitly listed OS/architecture asset, read its release notes and check supplied checksums. An absent asset/platform is not a delivery promise. Preview builds may lack publisher signing or notarization; do not disable system-wide security protections to install them.
 
 ## Your first successful session
 

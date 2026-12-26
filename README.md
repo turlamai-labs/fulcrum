@@ -18,7 +18,7 @@ Existing launcher, clipboard, plugins and BYOK features remain free. No Pro chec
 
 ## Install on macOS (developer preview)
 
-Choose your Mac installer from [the latest GitHub Release](https://github.com/turlamai-labs/fulcrum/releases/latest):
+Choose your Mac installer on the [product page](https://fulcrum.jrtx.site/), which serves installers through `dl.jrtx.site` ([GitHub Releases](https://github.com/turlamai-labs/fulcrum/releases/latest) is the fallback and carries the release notes):
 `fulcrum-<version>-macos-arm64.dmg` for Apple Silicon (M-series), or
 `fulcrum-<version>-macos-x64.dmg` for Intel Macs. The versioned asset names are
 canonical; duplicate versionless installers are not published.
