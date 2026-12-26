@@ -39,7 +39,7 @@ jobs:
       - name: Install Racket (CS)
         uses: Bogdanp/setup-racket@v1.15
         with:
-          version: stable
+          version: '9.3'
           distribution: full
       - name: Exclude the temp dir from Defender (FS churn tests)
         if: runner.os == 'Windows'
@@ -220,7 +220,7 @@ jobs:
       - name: Install Racket (CS)
         uses: Bogdanp/setup-racket@v1.15
         with:
-          version: stable
+          version: '9.3'
           distribution: full
           architecture: arm64
       - name: Install Rivet (catalog)
@@ -288,7 +288,7 @@ jobs:
       - name: Install Racket (CS)
         uses: Bogdanp/setup-racket@v1.15
         with:
-          version: stable
+          version: '9.3'
           distribution: full
           architecture: x64
       - name: Export trusted Mozilla CA roots for Windows Racket
@@ -333,7 +333,7 @@ jobs:
       - name: Install Racket (CS)
         uses: Bogdanp/setup-racket@v1.15
         with:
-          version: stable
+          version: '9.3'
           distribution: full
       - name: Install Rivet (catalog)
         run: |
