@@ -233,7 +233,7 @@
    (list (lambda (v) (and (string? v)
                           (or (string-prefix? v "https://")
                               (string-prefix? v "http://"))))
-         "https://dl.jrtx.site/turlamai/fulcrum/releases/latest/download"
+         "https://dl.jrtx.site/turlamai-labs/fulcrum/releases/latest/download"
          "Base URL the updater fetches the channel manifest from"
          #f)
    'update-last-check

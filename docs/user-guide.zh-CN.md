@@ -8,7 +8,7 @@
 
 ## macOS 安装与首次启动
 
-1. 从 [官方 Releases](https://github.com/turlamai/fulcrum/releases/latest) 下载 **.dmg 安装包**（.zip 主要用于应用内更新）：M 系列 Mac 选 `arm64`，Intel Mac 选 `x64`。
+1. 从[产品页](https://fulcrum.jrtx.site/)下载 **.dmg 安装包**（.zip 主要用于应用内更新；安装包经 `dl.jrtx.site` 中转，无法访问时回退到 [GitHub Releases](https://github.com/turlamai-labs/fulcrum/releases/latest)，发布说明也在那里）：M 系列 Mac 选 `arm64`，Intel Mac 选 `x64`。
 2. 双击打开 DMG，在 Finder 窗口中将 **Fulcrum.app 拖到 Applications（应用程序）图标**上。如果提示覆盖旧版本，请先退出正在运行的 Fulcrum。等待拷贝完成后，推出 DMG。
 3. 从 **「应用程序」文件夹**启动 Fulcrum。即使搜索面板隐藏，它也会驻留菜单栏；可以使用 <kbd>⌥</kbd>+<kbd>Space</kbd> 或备用热键唤出。
 4. 需要粘贴到前台应用等功能时，macOS 可能请求辅助功能权限。按需在 **系统设置 → 隐私与安全性 → 辅助功能**授权，不必为了安装而预先打开所有权限。
@@ -21,7 +21,7 @@
 
 ## Windows 安装（开发预览）
 
-1. 从 [官方 Releases](https://github.com/turlamai/fulcrum/releases/latest) 下载 **.msi 安装包**：`fulcrum-<version>-windows-x64.msi`。Windows 目前只出 x64 包，暂无 ARM64。旁边还有便携 **.zip**（内容与 MSI 一致，只是不带安装器）。
+1. 从[产品页](https://fulcrum.jrtx.site/)下载 **.msi 安装包**（安装包经 `dl.jrtx.site` 中转，无法访问时回退到 [GitHub Releases](https://github.com/turlamai-labs/fulcrum/releases/latest)，发布说明也在那里）：`fulcrum-<version>-windows-x64.msi`。Windows 目前只出 x64 包，暂无 ARM64。旁边还有便携 **.zip**（内容与 MSI 一致，只是不带安装器）。
 2. 双击运行 MSI。这是按机器安装：Windows 会弹出管理员授权（UAC），程序装进 Program Files，并在开始菜单创建 **Fulcrum** 快捷方式（桌面同样创建）。
 3. 从**开始菜单**启动 Fulcrum。搜索面板隐藏时它驻留托盘；用 <kbd>Alt</kbd>+<kbd>Space</kbd> 或备用热键唤出。
 4. 不想安装的话，解压便携 zip，运行解压目录里的 `RivetHost.exe`；开始菜单和注册表不会有任何新增。
@@ -34,7 +34,7 @@
 
 ## Linux 安装（开发预览）
 
-按发行版在 [官方 Releases](https://github.com/turlamai/fulcrum/releases/latest) 选择格式：
+按发行版在[产品页](https://fulcrum.jrtx.site/)选择格式（安装包经 `dl.jrtx.site` 中转，无法访问时回退到 [GitHub Releases](https://github.com/turlamai-labs/fulcrum/releases/latest)）：
 
 - **.deb** —— Debian、Ubuntu 及衍生版（`amd64`、`arm64`）：
 
@@ -375,7 +375,7 @@ Fulcrum 优先保证搜索响应、原生交互的可预期性、清晰的错误
 
 各平台安装步骤：[macOS](#macos-安装与首次启动) · [Windows](#windows-安装开发预览) · [Linux](#linux-安装开发预览)。
 
-从[官方 Releases](https://github.com/turlamai/fulcrum/releases)选择明确标注系统和架构的附件，阅读该版本说明并核对附带校验文件。未列出的附件或平台不视为已交付。预览构建可能没有系统发行者签名或公证；不要为安装而关闭系统安全保护。
+从[产品页](https://fulcrum.jrtx.site/)下载（文件经 `dl.jrtx.site` 中转），无法访问时改用[官方 Releases](https://github.com/turlamai-labs/fulcrum/releases)；选择明确标注系统和架构的附件，阅读该版本说明并核对附带校验文件。未列出的附件或平台不视为已交付。预览构建可能没有系统发行者签名或公证；不要为安装而关闭系统安全保护。
 
 ## 第一次使用
 
@@ -401,6 +401,6 @@ Fulcrum 优先保证搜索响应、原生交互的可预期性、清晰的错误
 
 ## 获得帮助
 
-在 [GitHub Issues](https://github.com/turlamai/fulcrum/issues) 反馈，中文或英文均可。提供版本、系统与架构、安装渠道、复现步骤、预期和实际结果。先用合成样本复现；不要附上密钥、授权文件、数据库、原始私密文档或完整日志。公开支持不承诺响应时限。
+在 [GitHub Issues](https://github.com/turlamai-labs/fulcrum/issues) 反馈，中文或英文均可。提供版本、系统与架构、安装渠道、复现步骤、预期和实际结果。先用合成样本复现；不要附上密钥、授权文件、数据库、原始私密文档或完整日志。公开支持不承诺响应时限。
 
 [敏感漏洞请按 SECURITY.md 的私下流程报告](../SECURITY.md)。

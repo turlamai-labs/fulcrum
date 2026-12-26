@@ -2,7 +2,7 @@
 
 One keystroke. Everything within reach. A keyboard-first launcher for macOS, Windows, and Linux — one Racket brain, three first-party native UIs, no WebView anywhere.
 
-[![CI](https://github.com/turlamai/fulcrum/actions/workflows/ci.yml/badge.svg)](https://github.com/turlamai/fulcrum/actions/workflows/ci.yml) ![Windows](https://img.shields.io/badge/Windows-WinUI_3-0078D4?logo=windows11&logoColor=white) ![macOS](https://img.shields.io/badge/macOS-SwiftUI-000000?logo=apple&logoColor=white) ![Linux](https://img.shields.io/badge/Linux-GTK4-F9A03C?logo=linux&logoColor=white) [![License](https://img.shields.io/badge/license-BUSL--1.1-blue)](LICENSE) [![Version](https://img.shields.io/github/v/release/turlamai/fulcrum?color=C15F3C&label=version)](https://github.com/turlamai/fulcrum/releases/latest)
+[![CI](https://github.com/turlamai-labs/fulcrum/actions/workflows/ci.yml/badge.svg)](https://github.com/turlamai-labs/fulcrum/actions/workflows/ci.yml) ![Windows](https://img.shields.io/badge/Windows-WinUI_3-0078D4?logo=windows11&logoColor=white) ![macOS](https://img.shields.io/badge/macOS-SwiftUI-000000?logo=apple&logoColor=white) ![Linux](https://img.shields.io/badge/Linux-GTK4-F9A03C?logo=linux&logoColor=white) [![License](https://img.shields.io/badge/license-BUSL--1.1-blue)](LICENSE) [![Version](https://img.shields.io/github/v/release/turlamai-labs/fulcrum?color=C15F3C&label=version)](https://github.com/turlamai-labs/fulcrum/releases/latest)
 
 **English** · [中文](README.zh-CN.md)
 
@@ -18,7 +18,7 @@ Existing launcher, clipboard, plugins and BYOK features remain free. No Pro chec
 
 ## Install on macOS (developer preview)
 
-Choose your Mac installer from [the latest GitHub Release](https://github.com/turlamai/fulcrum/releases/latest):
+Choose your Mac installer on the [product page](https://fulcrum.jrtx.site/), which serves installers through `dl.jrtx.site` ([GitHub Releases](https://github.com/turlamai-labs/fulcrum/releases/latest) is the fallback and carries the release notes):
 `fulcrum-<version>-macos-arm64.dmg` for Apple Silicon (M-series), or
 `fulcrum-<version>-macos-x64.dmg` for Intel Macs. The versioned asset names are
 canonical; duplicate versionless installers are not published.
@@ -73,7 +73,7 @@ fulcrum/
 
 ## Status (developer preview)
 
-Developer preview. The backend is complete and tested (101 test cases over ranking, stores, plugins, AI, and the signed update pipeline) and ships a twenty-six-plugin first-party gallery (query `gallery` to install) plus a settings/snippets sync beta (`sync-root`). All three hosts track the backend contract: Windows (WinUI 3), macOS (SwiftUI), and Linux (GTK4) — the Linux host builds through the official `raco rivet build` Linux path introduced in [Rivet 0.3](https://github.com/turlamai/rivet). Known platform edges are stated in the [user guide](docs/user-guide.md#troubleshooting) rather than papered over: file search leans on each platform's index (a Windows machine with the index off falls back to a bounded slow scan), and the Linux host wants `wtype` for paste-to-frontmost on Wayland. `raco rivet doctor` / `dev` is the supported developer loop on every platform.
+Developer preview. The backend is complete and tested (101 test cases over ranking, stores, plugins, AI, and the signed update pipeline) and ships a twenty-six-plugin first-party gallery (query `gallery` to install) plus a settings/snippets sync beta (`sync-root`). All three hosts track the backend contract: Windows (WinUI 3), macOS (SwiftUI), and Linux (GTK4) — the Linux host builds through the official `raco rivet build` Linux path introduced in [Rivet 0.3](https://github.com/turlamai-labs/rivet). Known platform edges are stated in the [user guide](docs/user-guide.md#troubleshooting) rather than papered over: file search leans on each platform's index (a Windows machine with the index off falls back to a bounded slow scan), and the Linux host wants `wtype` for paste-to-frontmost on Wayland. `raco rivet doctor` / `dev` is the supported developer loop on every platform.
 
 ## Development
 
