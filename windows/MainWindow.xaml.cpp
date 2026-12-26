@@ -2544,6 +2544,14 @@ void MainWindow::RunSelected() {
 }
 
 void MainWindow::RunCommand(rivet_app::ResultRow row, std::string query) {
+  if (row.id == "file.page") {
+    // The backend supplies the complete next query, including the filename.
+    auto const text = to_wide(row.arg);
+    QueryBox().Text(text);
+    QueryBox().SelectionStart(static_cast<int>(text.size()));
+    QueryBox().Focus(winrt::Microsoft::UI::Xaml::FocusState::Programmatic);
+    return;
+  }
   // Update-flow parity with macOS: all three update rows open the dedicated
   // update window (check first; download/install happen there). The launcher
   // never drives an update transfer from a row press.
@@ -2577,7 +2585,7 @@ void MainWindow::RunCommand(rivet_app::ResultRow row, std::string query) {
         auto const fresh_rows = api->search(query).get();
         for (auto const& cells : fresh_rows) {
           rivet_app::ResultRow const candidate = rivet_app::ResultRow::from(cells);
-          if (candidate.id == row.id && candidate.title == row.title) {
+          if (launcher::same_action(row, candidate)) {
             fresh_row = candidate;
             break;
           }

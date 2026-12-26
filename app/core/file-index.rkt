@@ -22,6 +22,8 @@
 
 (provide file-index-count
          (struct-out file-index-query)
+         file-index-page
+         file-index-exact-page
          file-index-search/status
          file-index-search
          file-index-upsert-hits!
@@ -437,7 +439,7 @@
 ;; A full prefix page can end in the middle of one drive's main.c rows.
 ;; Seek to the next letter on the existing (folded_name,path) B-tree.
 ;; No filesystem probes, DISTINCT scan or per-drive full-table sorts.
-(define (drive-representatives connection q)
+(define (drive-representatives connection q stop? accept?)
   (define seek
     (prepare connection
              (string-append
@@ -446,14 +448,66 @@
   (define (range-hits start end)
     (let loop ([letter start])
       (define row
-        (and (char<=? letter end)
+        (and (char<=? letter end) (not (stop?))
              (query-maybe-row connection seek q (string letter #\:)
                               (string end #\;))))
-      (if row
-          (cons (row->hit row)
-                (loop (integer->char (add1 (char->integer (string-ref (vector-ref row 1) 0))))))
-          '())))
+      (cond
+        [(not row) '()]
+        [else
+         (define hit (row->hit row))
+         (define keep? (accept? hit))
+         (define next (integer->char (add1 (char->integer (string-ref (cdr hit) 0)))))
+         (if keep? (cons hit (loop next)) (loop next))])))
   (append (range-hits #\A #\Z) (range-hits #\a #\z)))
+
+(define (file-index-page connection hits limit
+                         #:stop? [stop? (lambda () #f)]
+                         #:accept? [accept? (lambda (_hit) #t)])
+  ;; The cut can split any run of identical names, not just a literal
+  ;; query. Seek by the actual filename at the boundary, using the same
+  ;; B-tree for stems, prefixes, infixes, pinyin and filtered searches.
+  (define page (take hits (min limit (length hits))))
+  (define boundary (and (pair? page) (= (length page) limit) (last page)))
+  (define extra
+    (if (and boundary (windows-path-form? (cdr boundary))
+             (for/or ([hit (in-list page)])
+               (and (not (eq? hit boundary)) (string-ci=? (car hit) (car boundary)))))
+        (drive-representatives connection (fold (car boundary)) stop? accept?)
+        '()))
+  (define candidates
+    (if (null? extra) page
+        (remove-duplicates (append page extra) string=?
+                           #:key (lambda (hit) (file-path-key (cdr hit))))))
+  (take (spread-drive-hits candidates) (length page)))
+
+(define (file-index-exact-page path name page size)
+  ;; Partition exact hits before ranking. Reserve one path per drive on
+  ;; page one, excluding those paths from every subsequent range. LIMIT
+  ;; and OFFSET apply to this filename's B-tree range only. Read one extra
+  ;; row for the next-page indicator, without COUNT or a full catalog sort.
+  (define q (fold name))
+  (and path (file-exists? path)
+       (call-with-query-index
+        path
+        (lambda (conn)
+          (call-with-transaction
+           conn
+           (lambda ()
+             (define reps
+               (drive-representatives conn q (lambda () #f) (lambda (_hit) #t)))
+             (define skip (max 0 (- (* (sub1 page) size) (length reps))))
+             (define front (if (= page 1) reps '()))
+             (define sql
+               (string-append
+                "SELECT name,path FROM files WHERE folded_name=? "
+                (if (null? reps) ""
+                    (string-append "AND path NOT IN ("
+                                   (string-join (make-list (length reps) "?") ",") ") "))
+                "ORDER BY path LIMIT ? OFFSET ?"))
+             (define rows
+               (apply query-rows conn sql q
+                      (append (map cdr reps) (list (- (add1 size) (length front)) skip))))
+             (append front (map row->hit rows))))))))
 
 (define (file-index-search/status path query [limit 8])
   (define q (fold (string-trim query)))
@@ -499,16 +553,9 @@
           (define exact-rows
             (filter (lambda (row) (string=? (fold (vector-ref row 0)) q))
                     prefix-rows))
-          (define exact-hits
-            (if (and (= (length exact-rows) (min limit max-candidates))
-                     (for/or ([row (in-list exact-rows)])
-                       (windows-path-form? (vector-ref row 1))))
-                (spread-exact-drive-hits
-                 q (append (map row->hit exact-rows) (drive-representatives connection q)))
-                (map row->hit exact-rows)))
           (define base-hits
             (remove-duplicates
-             (append exact-hits
+             (append (map row->hit exact-rows)
                      (map row->hit stem-rows)
                      (map row->hit prefix-rows)
                      (map row->hit pinyin-rows))
@@ -534,7 +581,7 @@
              (append base-hits (map row->hit infix-rows))
              string=?
              #:key (lambda (hit) (file-path-key (cdr hit)))))
-          (take hits (min limit (length hits)))))])
+          (file-index-page connection hits limit)))])
        (if hits
            (file-index-query hits 'ok)
            (file-index-query '() 'error)))]))

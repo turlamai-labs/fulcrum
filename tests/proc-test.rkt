@@ -76,3 +76,20 @@
 ;; deadlock run-command (parent waited for exit, child blocked on write)
 ;; and every large file search timed out.  The portable test above covers both
 ;; stdout and stderr on all three supported hosts.
+
+(test-case "a stalled Windows search keeps only newline-terminated paths"
+  ;; Avoid measuring cold Racket startup on contended macOS runners.
+  ;; exec replaces the shell so the timed-out process owns the pipe.
+  (define windows? (eq? (system-type 'os) 'windows))
+  (define output
+    (run-command/complete-lines
+     (if windows? "racket" "/bin/sh")
+     (if windows?
+         (list "-e" "(begin (display \"a.txt\\r\\nb.txt\\r\\npartial\") (flush-output) (sleep 60))")
+         (list "-c" "printf 'a.txt\\r\\nb.txt\\r\\npartial'; exec sleep 30"))
+     #:timeout-ms (if windows? 15000 2000) #:cancel-evt never-evt))
+  (check-equal? output "a.txt\r\nb.txt\r\n")
+  (check-equal? (run-command/complete-lines
+                 "racket" (list "-e" "(sleep 30)")
+                 #:timeout-ms 3500 #:cancel-evt always-evt)
+                'cancelled))
