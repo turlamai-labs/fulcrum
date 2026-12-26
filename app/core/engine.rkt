@@ -35,6 +35,7 @@
          "emoji.rkt"
          "file-catalog.rkt"
          "file-query.rkt"
+         (only-in "file-index.rkt" file-index-exact-page)
          "linux-catalog.rkt"
          "files.rkt"
          "fs-watch.rkt"
@@ -1080,6 +1081,37 @@
                      "Narrow the scope with in: or add a filename prefix"))]
       [else (list (notice "No indexed files match" "Change the pattern or check file index"))])))
 
+(define (file-open-result hit)
+  (result "file.open" (car hit) (cdr hit) "File" (cdr hit) "doc" "" "" (car hit) 85))
+
+;; A screenful of identical filenames must not be the end of the list.
+;; Keep WinUI's visual tree bounded even for very common names. The page
+;; number lives in the query, so paints, other clients and new keystrokes
+;; never share a mutable cursor.
+(define (windows-exact-results engine name page #:explicit? [explicit? #f])
+  (define size 64)
+  (define hits (file-index-exact-page (engine-file-index-path engine) name page size))
+  (define (navigate target)
+    (define text (if (= target 1) (string-append "find " name)
+                     (format "find page:~a ~a" target name)))
+    (define lang (engine-pref engine 'language))
+    (define zh? (or (equal? lang "zh")
+                    (and (not (equal? lang "en"))
+                         (string-prefix? (system-language+country) "zh"))))
+    (result "file.page"
+            (if (> target page)
+                (if zh? "下一批结果" "Next matches")
+                (if zh? "上一批结果" "Previous matches"))
+            text "File" text "doc" "" "" "" 0))
+  (and hits
+       (or (and explicit? (or (pair? hits) (> page 1)))
+           (> (length hits) (engine-max-results engine)))
+       (append
+        (map file-open-result
+             (rank-file-hits name (take hits (min size (length hits))) size))
+        (if (> (length hits) size) (list (navigate (add1 page))) '())
+        (if (> page 1) (list (navigate (sub1 page))) '()))))
+
 ;; `find <query>` claims file search. All three platforms have a real
 ;; provider (files.rkt); the honest row below appears only when the
 ;; platform's search tool is missing entirely, naming what would restore it.
@@ -1096,6 +1128,13 @@
       [(member lowered file-index-status-queries)
        (list (file-index-status-row engine))]
       [(not (string-prefix? lowered find-file-prefix)) '()]
+      [(and (eq? (engine-file-search-os engine) 'windows)
+            (regexp-match #px"^page:([1-9][0-9]{0,8}) +(.+)$"
+                          (string-trim (substring query (string-length find-file-prefix)))))
+       => (lambda (m)
+            (engine-start-file-catalog! engine)
+            (or (windows-exact-results engine (caddr m) (string->number (cadr m)) #:explicit? #t)
+                (list (file-search-empty-row engine))))]
       [(advanced-query? (string-trim (substring query (string-length find-file-prefix))))
        (advanced-file-results engine (string-trim (substring query (string-length find-file-prefix))))]
       [else
@@ -1137,15 +1176,13 @@
                                 "Single-character searches use the local file index only"
                                 "File" "" "doc" "" "Index only" "find file search" 85))]
                  [(ok)
-                  (let ([hits (file-search-result-hits search)])
-                    (if (null? hits)
-                        (list (file-search-empty-row engine))
-                        (for/list ([hit (in-list hits)])
-                          (result "file.open" (car hit)
-                                  (cdr hit) "File"
-                                  (cdr hit) "doc" "" ""
-                                  (car hit)
-                                  85))))]
+                  (define hits (file-search-result-hits search))
+                  (cond
+                    [(null? hits) (list (file-search-empty-row engine))]
+                    [(and background? (>= (length hits) (engine-max-results engine))
+                          (andmap (lambda (hit) (string-ci=? text (car hit))) hits)
+                          (windows-exact-results engine text 1)) => values]
+                    [else (map file-open-result hits)])]
                  [(deferred)
                   ;; A catalog miss on Windows while the background pass
                   ;; runs; once the scan is under way the progress row is
@@ -1894,7 +1931,11 @@
                     #:unless (member (favorite-key engine (result-id (cdr pr)) (result-arg (cdr pr))) pins))
            pr))))
   (define top
-    (take ranked (min (engine-max-results engine) (length ranked))))
+    ;; File batches are already bounded by their provider. Keep the
+    ;; configured cap for unrelated rows, including fuzzy app matches.
+    (take ranked (min (max (engine-max-results engine)
+                           (count (lambda (pr) (string=? (result-kind (cdr pr)) "File")) ranked))
+                      (length ranked))))
   (for/list ([r (in-list (map cdr top))])
     (define meta (row-meta engine q r))
     (if (string=? meta "")

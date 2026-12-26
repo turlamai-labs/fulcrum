@@ -444,16 +444,15 @@ try {
         Set-Content -LiteralPath $warmPath -Value 'warm activation fixture' -Encoding utf8
         New-Item -ItemType Directory -Path $sourceDir -ErrorAction Stop | Out-Null
         Set-Content -LiteralPath $sourcePath -Value 'int main(void) { return 0; }' -Encoding ascii
-        if ($secondSourceDir) {
-            # Fill more than one page with shallow paths on the second
-            # drive. The deeper Downloads copy must still be visible.
-            Set-Content -LiteralPath (Join-Path $sourceDir $duplicateName) -Value 'home' -Encoding ascii
-            foreach ($n in 1..13) {
-                $copyDir = Join-Path $secondSourceDir "copy-$n"
-                New-Item -ItemType Directory -Path $copyDir -ErrorAction Stop | Out-Null
-                $copyDirs += $copyDir
-                Set-Content -LiteralPath (Join-Path $copyDir $duplicateName) -Value 'peer' -Encoding ascii
-            }
+        # Use a unique name so the 65th file cannot be an unrelated hit.
+        # With a second drive the shallower copies also test drive fairness.
+        $copyRoot = if ($secondSourceDir) { $secondSourceDir } else { $sourceDir }
+        Set-Content -LiteralPath (Join-Path $sourceDir $duplicateName) -Value 'home' -Encoding ascii
+        foreach ($n in 1..64) {
+            $copyDir = Join-Path $copyRoot ("peer-copy-{0:00}" -f $n)
+            New-Item -ItemType Directory -Path $copyDir -ErrorAction Stop | Out-Null
+            $copyDirs += $copyDir
+            Set-Content -LiteralPath (Join-Path $copyDir $duplicateName) -Value 'peer' -Encoding ascii
         }
         $query.SetFocus()
         [System.Windows.Forms.SendKeys]::SendWait('^a')
@@ -489,6 +488,29 @@ try {
             Write-Output "e2e: partial filename simultaneous matches on home volume and $warmRoot"
         }
         Write-Output "e2e: find main.c matched the fixture without retyping in $($sourceTimer.ElapsedMilliseconds) ms"
+        $query.SetFocus()
+        [System.Windows.Forms.SendKeys]::SendWait('^a')
+        [System.Windows.Forms.SendKeys]::SendWait("find $duplicateName")
+        $nextQuery = "find page:2 $duplicateName"
+        [void](Wait-Until 'exact filename results continue past the first 64' {
+            $list = Find-ById $window 'ResultsList'
+            if (-not $list) { return $false }
+            if (Find-ByNameFragment $list $nextQuery) { return $true }
+            # Realize offscreen ListView items before reading their text.
+            [System.Windows.Forms.SendKeys]::SendWait('{DOWN 10}')
+            return $false
+        } -TimeoutSeconds 75)
+        Select-FileResult (Find-ById $window 'ResultsList') $nextQuery
+        $query.SetFocus()
+        [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
+        [void](Wait-Until 'the last exact match is reachable from the launcher' {
+            $pattern = $query.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
+            $list = Find-ById $window 'ResultsList'
+            ([System.Windows.Automation.ValuePattern]$pattern).Current.Value -eq $nextQuery -and
+                $list -and (Find-ByNameFragment $list "peer-copy-64") -and
+                (Find-ByNameFragment $list "find $duplicateName")
+        } -TimeoutSeconds 30)
+        Write-Output 'e2e: navigated to the 65th exact filename result'
         Set-Content -LiteralPath $fixturePath -Value 'packaged search fixture' -Encoding utf8
         $query.SetFocus()
         [System.Windows.Forms.SendKeys]::SendWait('^a')
@@ -1204,6 +1226,8 @@ try {
         platform = 'windows'
         artifact = $executable.FullName
         vsCodeExistingWindow = $codeVerified
+        exactFilenamePageTwo = 'peer-copy-64'
+        multiVolumeFilenameMatches = [bool]$secondSourceDir
         warmFileRoot = $warmRoot
         homeFileRoot = [System.IO.Path]::GetPathRoot($fixtureDir)
         screenCount = $screenCount

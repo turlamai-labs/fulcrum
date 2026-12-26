@@ -6,7 +6,7 @@ independently per platform packaging run.
 
 ## [Unreleased]
 
-- File search now follows the launcher’s result limit. On Windows, partial filenames and filters can show copies from different drives before repeats. Windows Search can fill remaining slots even when common folders already have matches.
+- On Windows, scroll through exact filename matches and use Next matches for more than 64 copies. Opening a file respects the selected path when names repeat. Partial filenames and filters can show copies from different drives before repeats. Windows Search can fill remaining slots even when common folders already have matches.
 
 ## [0.20.1] - 2026-12-23
 

@@ -178,7 +178,7 @@ wf trace brief
 
 ### 找文件
 
-文件搜索按启动器设置的条数显示结果。Windows 上有多个已索引的同名文件时，在条数允许的范围内，Fulcrum 会先从不同盘各显示一份。只输入部分文件名（如 `find mai`）也适用。要缩小范围，可以用 `find in:"D:\Work" literal:mai`。
+在 Windows 上输入 `find main.c`，向下滚动即可查看首屏之后的同名文件。完全匹配超过 64 个时，选择列表底部的“下一批结果”，也可以输入 `find page:2 main.c`。选择“上一批结果”返回。部分文件名和高级筛选按启动器设置的条数显示结果。Windows 上有多个已索引的同名文件时，在条数允许的范围内，Fulcrum 会先从不同盘各显示一份。只输入部分文件名（如 `find mai`）也适用。要缩小范围，可以用 `find in:"D:\Work" literal:mai`。
 
 可以用 `find glob:main*.c`、`find re:^main ext:c` 或 `find literal:main in:"/home/me/project"` 筛选已索引文件。文件名忽略大小写，单个表达式限 128 个字符。正则子集不支持分组和分支。部分结果表示已达到扫描或显示上限，可缩小目录范围或增加文件名前缀。此模式不查找文件夹。用一个绝对路径 `in:` 限定目录，可重复使用 `exclude:` 排除子目录，排除规则优先。路径包含空格时加双引号，按磁盘上的大小写输入可缩小扫描范围。例如 `find in:"D:\My Project" ext:c exclude:"D:\My Project\build"` 会跳过该构建目录。盘符路径和 UNC 共享路径均支持正反斜杠。
 

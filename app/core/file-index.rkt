@@ -23,6 +23,7 @@
 (provide file-index-count
          (struct-out file-index-query)
          file-index-page
+         file-index-exact-page
          file-index-search/status
          file-index-search
          file-index-upsert-hits!
@@ -478,6 +479,35 @@
         (remove-duplicates (append page extra) string=?
                            #:key (lambda (hit) (file-path-key (cdr hit))))))
   (take (spread-drive-hits candidates) (length page)))
+
+(define (file-index-exact-page path name page size)
+  ;; Partition exact hits before ranking. Reserve one path per drive on
+  ;; page one, excluding those paths from every subsequent range. LIMIT
+  ;; and OFFSET apply to this filename's B-tree range only. Read one extra
+  ;; row for the next-page indicator, without COUNT or a full catalog sort.
+  (define q (fold name))
+  (and path (file-exists? path)
+       (call-with-query-index
+        path
+        (lambda (conn)
+          (call-with-transaction
+           conn
+           (lambda ()
+             (define reps
+               (drive-representatives conn q (lambda () #f) (lambda (_hit) #t)))
+             (define skip (max 0 (- (* (sub1 page) size) (length reps))))
+             (define front (if (= page 1) reps '()))
+             (define sql
+               (string-append
+                "SELECT name,path FROM files WHERE folded_name=? "
+                (if (null? reps) ""
+                    (string-append "AND path NOT IN ("
+                                   (string-join (make-list (length reps) "?") ",") ") "))
+                "ORDER BY path LIMIT ? OFFSET ?"))
+             (define rows
+               (apply query-rows conn sql q
+                      (append (map cdr reps) (list (- (add1 size) (length front)) skip))))
+             (append front (map row->hit rows))))))))
 
 (define (file-index-search/status path query [limit 8])
   (define q (fold (string-trim query)))

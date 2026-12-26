@@ -4,6 +4,11 @@
 
 int main() {
   using namespace launcher;
+  struct Row { std::string_view id, title, arg; };
+  Row selected{"file.open", "main.c", R"(D:\src\main.c)"};
+  assert(!same_action(selected, Row{"file.open", "main.c", R"(C:\src\main.c)"}));
+  assert(same_action(selected, selected));
+  assert(same_action(Row{"web.open", "Search", "abc"}, Row{"web.open", "Search", "abcd"}));
   // A is primary, B is left of A, C is above A with a top taskbar.
   enum Screen { missing, A, B, C };
   Session session;
