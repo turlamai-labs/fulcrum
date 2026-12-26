@@ -689,7 +689,7 @@ The existing tag is unchanged. It includes the changes listed under
   arbitrary-volume forms survive intact, covered by regression tests.
 - **The default update feed points at the canonical repository.** The
   backend's fallback feed URL still named the pre-rename
-  `turinglambdaai` org path, which serves no releases — installs relying
+  the retired organization path, which serves no releases — installs relying
   on the default would never see an update. It now uses `turlamai`,
   matching the shipped updater configuration.
 - **Draft releases publish reliably.** The release workflow pins the
