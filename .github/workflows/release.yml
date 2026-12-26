@@ -157,7 +157,7 @@ jobs:
         if: matrix.platform != 'linux'
         uses: Bogdanp/setup-racket@v1.15
         with:
-          version: stable
+          version: '9.3'
           distribution: full
           # macOS packaging must be arch-native: without this the runner
           # builds under Rosetta and ships an x86_64 app (the PodLens
@@ -506,7 +506,7 @@ jobs:
       - name: Install Racket
         uses: Bogdanp/setup-racket@v1.15
         with:
-          version: stable
+          version: '9.3'
           distribution: full
       - name: Install Rivet (catalog)
         run: |
