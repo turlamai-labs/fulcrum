@@ -4,10 +4,9 @@
 ;;
 ;; This storage slice implements the queries SQLite's ordinary B-tree can
 ;; answer predictably at million-file scale: exact name, exact stem, and
-;; filename prefix. When those tiers cannot fill a page, a bounded infix
-;; LIKE scan answers substring queries from the catalog itself (a few
-;; hundred milliseconds at million-file scale) instead of shelling out to
-;; the platform stage's multi-second crawl. Platform indexes remain the
+;; filename prefix. Windows also queries resident substring and pinyin
+;; postings, merging paths that have not yet been packed into a segment.
+;; A missing or corrupt segment falls back to SQLite. Platform indexes are the
 ;; candidate source for scopes the catalog does not walk and for content
 ;; queries; the Racket backend remains the owner of merging and ranking.
 
@@ -16,6 +15,7 @@
          racket/list
          racket/path
          racket/set
+         racket/sequence
          racket/string
          "path-normalize.rkt"
          "file-search-segments.rkt"
@@ -30,6 +30,7 @@
          file-index-search
          file-index-upsert-hits!
          file-index-upsert-scan-hits!
+         file-index-seed-roots!
          file-index-reconcile-directory!
          file-index-finish-scan!
          file-index-remove-paths!
@@ -100,6 +101,8 @@
        ;; root's freshly committed rows — the packaged first launch lost its
        ;; Desktop root exactly this way.
        (unless (= (query-value connection "PRAGMA user_version") schema-version)
+         (query-exec connection "DROP TABLE IF EXISTS search_segments")
+         (query-exec connection "DROP TABLE IF EXISTS journal_cursors")
          (query-exec connection "DROP TABLE IF EXISTS files")
          (query-exec connection "DROP TABLE IF EXISTS file_pinyin")
          (query-exec connection "DROP TABLE IF EXISTS roots")
@@ -289,30 +292,44 @@
 ;; remove paths that disappeared without touching platform-learned rows or a
 ;; different root. Interrupted scans never call finish and never prune.
 (define (file-index-upsert-scan-hits! path root generation hits)
+  (file-index-seed-roots! path (list (list root generation hits))))
+
+;; Commit the first slice from all roots together. Do not hold the write
+;; lock during enumeration. Never use a partial seed to prune a root.
+(define (file-index-seed-roots! path groups)
   (call-with-index
    path #f
    (lambda (connection)
-     (define rid (root-id connection root))
-     (define upsert
-       (prepare
-        connection
-        (string-append
-         "INSERT INTO files(path,name,folded_name,root_id,generation) VALUES(?,?,?,?,?) "
-         "ON CONFLICT(path) DO UPDATE SET "
-         "name=excluded.name, folded_name=excluded.folded_name, "
-         "root_id=excluded.root_id, generation=excluded.generation")))
+     ;; Amortize the Racket/SQLite transition. 128 x 5 bindings also fit
+     ;; older SQLite runtimes with the 999-variable default.
+     (define statements (make-hash))
+     (define (upsert size)
+       (hash-ref! statements size
+         (lambda ()
+           (prepare connection
+             (string-append
+              "INSERT INTO files(path,name,folded_name,root_id,generation) VALUES "
+              (string-join (make-list size "(?,?,?,?,?)") ",")
+              " ON CONFLICT(path) DO UPDATE SET name=excluded.name, "
+              "folded_name=excluded.folded_name, root_id=excluded.root_id, "
+              "generation=excluded.generation")))))
      (define insert-pinyin
        (prepare connection
                 "INSERT OR IGNORE INTO file_pinyin(path,term) VALUES(?,?)"))
      (call-with-transaction
       connection
       (lambda ()
-        (for ([hit (in-list hits)] #:when (valid-hit? hit))
-          (define name (car hit))
-          (define full-path (normalize-file-path (cdr hit)))
-          (query-exec connection upsert
-                      full-path name (fold name) rid generation)
-          (insert-pinyin-terms! connection insert-pinyin full-path name))))
+        (for ([group (in-list groups)])
+          (define rid (root-id connection (car group)))
+          (define generation (cadr group))
+          (for ([chunk (in-slice 128 (filter valid-hit? (caddr group)))])
+            (define rows
+              (for/list ([hit (in-list chunk)])
+                (list (normalize-file-path (cdr hit)) (car hit) (fold (car hit)) rid generation)))
+            (apply query-exec connection (upsert (length rows)) (append* rows))
+            (for ([row rows])
+              (insert-pinyin-terms! connection insert-pinyin (car row) (cadr row))))))
+      #:option 'immediate)
      #t)))
 
 (define sep-string
@@ -520,85 +537,82 @@
     [(or (string=? q "") (<= limit 0))
      (file-index-query '() 'ok)]
     [else
-     (let ([hits
-              (call-with-query-index
-               path
-               (lambda (connection)
-          (call-with-transaction connection (lambda ()
-          (define bound (min limit max-candidates))
-          (define segments (segment-lookup path connection q bound))
-          ;; Appending the greatest Unicode scalar creates an exclusive upper
-          ;; bound for every string beginning with q under SQLite BINARY order.
-          (define upper (string-append q "\U0010FFFF"))
-          ;; q." through q/ is the exact-stem-with-extension range. Query it
-          ;; separately so report.md cannot be crowded out by thousands of
-          ;; report-* names, while both statements still stop on the B-tree
-          ;; instead of sorting an entire one-character prefix.
-          (define stem-rows
-            (query-rows
-             connection
-             "SELECT name,path FROM files WHERE folded_name >= ? AND folded_name < ? ORDER BY folded_name,path LIMIT ?"
-             (string-append q ".") (string-append q "/")
-             (min limit max-candidates)))
-          (define prefix-rows
-            (query-rows
-             connection
-             "SELECT name,path FROM files WHERE folded_name >= ? AND folded_name < ? ORDER BY folded_name,path LIMIT ?"
-             q upper (min limit max-candidates)))
-          (define pinyin-rows
-            (append (if segments (cdr segments) '())
-            (query-rows
-             connection
-             (string-append
-              "SELECT files.name,files.path FROM file_pinyin "
-              "JOIN files ON files.path=file_pinyin.path "
-              "WHERE file_pinyin.term >= ? AND file_pinyin.term < ? "
-              (if segments "AND files.segment=0 " "")
-              "ORDER BY file_pinyin.term,files.path LIMIT ?")
-             q upper bound)))
-          ;; The prefix range is already sorted by folded_name, so literal
-          ;; full-name matches occur first. Promote them before the stem
-          ;; tier before sampling any drives hidden by the prefix limit.
-          ;; Otherwise report.txt.bak can displace report.txt at limit 1.
-          (define exact-rows
-            (filter (lambda (row) (string=? (fold (vector-ref row 0)) q))
-                    prefix-rows))
-          (define base-hits
-            (remove-duplicates
-             (append (map row->hit exact-rows)
-                     (map row->hit stem-rows)
-                     (map row->hit prefix-rows)
-                     (map row->hit pinyin-rows))
-             string=?
-             #:key (lambda (hit) (file-path-key (cdr hit)))))
-          ;; Infix fallback: when the B-tree tiers cannot fill the page,
-          ;; a bounded LIKE scan answers substring queries ("freshness"
-          ;; inside fulcrum_freshness_probe_…) from the catalog itself,
-          ;; keeping `find` off the multi-second platform crawl for files
-          ;; the catalog already holds. One character stays prefix-only:
-          ;; a %x% scan would match most of the disk for no useful gain.
-          (define infix-rows
-            ;; A visible page can be full long before the ranking pool is.
-            (if (and (< (length base-hits) (min limit fill-limit))
-                     (>= (string-length q) 2))
-                (append
-                 (if segments (car segments) '())
-                 (query-rows
-                  connection
-                  (string-append "SELECT name,path FROM files "
-                                 (if segments "INDEXED BY files_pending WHERE segment=0 AND " "WHERE ")
-                                 "folded_name LIKE ? ESCAPE '\\' ORDER BY folded_name,path LIMIT ?")
-                  (string-append "%" (like-escape q) "%") bound))
-                '()))
-          (define hits
-            (remove-duplicates
-             (append base-hits (map row->hit infix-rows))
-             string=?
-             #:key (lambda (hit) (file-path-key (cdr hit)))))
-          (file-index-page connection hits limit)))))])
-       (if hits
-           (file-index-query hits 'ok)
-           (file-index-query '() 'error)))]))
+     (define hits
+       (call-with-query-index path
+         (lambda (connection)
+           (call-with-transaction connection
+             (lambda () (lookup-index-hits connection path q limit fill-limit))))))
+     (if hits (file-index-query hits 'ok) (file-index-query '() 'error))]))
+
+(define (lookup-index-hits connection path q limit fill-limit)
+  (define bound (min limit max-candidates))
+  (define segments (segment-lookup path connection q bound))
+  ;; Appending the greatest Unicode scalar creates an exclusive upper
+  ;; bound for every string beginning with q under SQLite BINARY order.
+  (define upper (string-append q "\U0010FFFF"))
+  ;; q." through q/ is the exact-stem-with-extension range. Query it
+  ;; separately so report.md cannot be crowded out by thousands of
+  ;; report-* names, while both statements still stop on the B-tree
+  ;; instead of sorting an entire one-character prefix.
+  (define stem-rows
+    (query-rows
+     connection
+     "SELECT name,path FROM files WHERE folded_name >= ? AND folded_name < ? ORDER BY folded_name,path LIMIT ?"
+     (string-append q ".") (string-append q "/")
+     (min limit max-candidates)))
+  (define prefix-rows
+    (query-rows
+     connection
+     "SELECT name,path FROM files WHERE folded_name >= ? AND folded_name < ? ORDER BY folded_name,path LIMIT ?"
+     q upper (min limit max-candidates)))
+  (define pinyin-rows
+    (append
+     (if segments (cdr segments) '())
+     (query-rows
+      connection
+      (string-append
+       "SELECT files.name,files.path FROM file_pinyin "
+       "JOIN files ON files.path=file_pinyin.path "
+       "WHERE file_pinyin.term >= ? AND file_pinyin.term < ? "
+       (if segments "AND files.segment=0 " "")
+       "ORDER BY file_pinyin.term,files.path LIMIT ?")
+      q upper bound)))
+  ;; The prefix range is already sorted by folded_name, so literal
+  ;; full-name matches occur first. Promote them before the stem
+  ;; tier before sampling any drives hidden by the prefix limit.
+  ;; Otherwise report.txt.bak can displace report.txt at limit 1.
+  (define exact-rows
+    (filter (lambda (row) (string=? (fold (vector-ref row 0)) q))
+            prefix-rows))
+  (define base-hits
+    (remove-duplicates
+     (append (map row->hit exact-rows)
+             (map row->hit stem-rows)
+             (map row->hit prefix-rows)
+             (map row->hit pinyin-rows))
+     string=?
+     #:key (lambda (hit) (file-path-key (cdr hit)))))
+  ;; Use the live delta alongside resident postings. One-character
+  ;; queries stay prefix-only to avoid matching most of the disk.
+  (define infix-rows
+    ;; A visible page can be full long before the ranking pool is.
+    (if (and (< (length base-hits) (min limit fill-limit))
+             (>= (string-length q) 2))
+        (append
+         (if segments (car segments) '())
+         (query-rows
+          connection
+          (string-append "SELECT name,path FROM files "
+                         (if segments "INDEXED BY files_pending WHERE segment=0 AND " "WHERE ")
+                         "folded_name LIKE ? ESCAPE '\\' ORDER BY folded_name,path LIMIT ?")
+          (string-append "%" (like-escape q) "%") bound))
+        '()))
+  (define hits
+    (remove-duplicates
+     (append base-hits (map row->hit infix-rows))
+     string=?
+     #:key (lambda (hit) (file-path-key (cdr hit)))))
+  (file-index-page connection hits limit))
 
 (define (file-index-search path query [limit 8])
   (file-index-query-hits (file-index-search/status path query limit)))

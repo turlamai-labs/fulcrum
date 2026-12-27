@@ -82,3 +82,42 @@
   (run (lambda (_) #t))
   (check-equal? hits (list (build-path (current-directory) "src" "main.c")))
   (check-exn exn:fail? (lambda () (run (lambda (_) #f)))))
+
+(when (eq? (system-type 'os) 'windows)
+  (test-case "Win32 directory enumeration and native NTFS changes when readable"
+    (define root (make-temporary-file "fc-volume-~a" 'directory))
+    (define fixture (build-path root "真实-main.c"))
+    (define drive (car (explode-path root)))
+    (define (read-cursor)
+      (call-with-volume (path->string drive) (lambda (h) (volume-checkpoint (h)))))
+    (dynamic-wind void
+      (lambda ()
+        (check-not-false (member drive (fixed-drives)))
+        ;; A standard token can be denied volume access. Exercise the same
+        ;; no-elevation directory path on every runner, privileged or not.
+        (define before (with-handlers ([exn:fail? (lambda (_) #f)]) (read-cursor)))
+        (display-to-file "int main() {}" fixture)
+        (check-not-false (member (cons #f fixture) (fast-directory root)))
+        (cond
+          [before
+           (define after (read-cursor))
+           (check-true (valid-checkpoint? after before))
+           (check-true
+            (call-with-volume (path->string drive)
+              (lambda (handle)
+                (let/ec found
+                  (volume-enumerate! handle (lambda (entry) (found (record? entry))) void)
+                  #f))))
+           (define found? #f)
+           (call-with-volume (path->string drive)
+             (lambda (handle)
+               (volume-changes! handle before after
+                 (lambda (parts r)
+                   (when (equal? (record-name r) "真实-main.c")
+                     (set! found? (string-ci=? (path->string (apply build-path drive parts))
+                                               (path->string root)))))
+                 void #:include? (lambda (r) (equal? (record-name r) "真实-main.c")))))
+           (check-true found?)
+           (displayln "Native NTFS MFT and journal replay verified")]
+          [else (displayln "Volume access unavailable; native directory enumeration verified")]))
+      (lambda () (delete-directory/files root)))))

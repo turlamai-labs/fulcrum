@@ -2075,6 +2075,8 @@ void MainWindow::QueryBox_TextChanged(
   search_generation_.fetch_add(1);
   revision_timer_.Stop();
   query_timer_.Stop();
+  query_timer_.Interval(std::chrono::milliseconds{
+      launcher::file_query(std::wstring(QueryBox().Text())) ? 45 : 150});
   query_timer_.Start();
 }
 

@@ -1242,8 +1242,12 @@
     (rebuild-app-index!)))
 
 (define-rpc (search [query String] : (List (List String)))
-  (refresh-app-index-if-stale!)
-  (rows-for (engine!) query))
+  (define engine (engine!))
+  (if (windows-find? engine query)
+      (engine-search engine query)
+      (begin
+        (refresh-app-index-if-stale!)
+        (rows-for engine query))))
 
 ;; Secondary actions for one result row — the ⌘K panel's contents, in the
 ;; same 8-column row contract as search.

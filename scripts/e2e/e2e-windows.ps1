@@ -287,8 +287,10 @@ try {
     })
     # One real query. Observe each expected directory in the same UIA list.
     $query.SetFocus()
+    $expectedPaths = @($coldRoots | ForEach-Object { Join-Path $_ 'main.c' })
     $coldClock = [Diagnostics.Stopwatch]::StartNew()
     [System.Windows.Forms.SendKeys]::SendWait('find main.c')
+    $coldTyping = $coldClock.ElapsedMilliseconds
     $coldFeedback = $null
     $coldFirst = $null
     do {
@@ -299,9 +301,9 @@ try {
         }
         $list = Find-ById $window 'ResultsList'
         $count = 0
-        if ($list -and (Find-ByNameFragment $list 'main.c')) {
-            foreach ($dir in $coldRoots) {
-                if (Find-ByNameFragment $list (Split-Path $dir -Leaf)) { $count++ }
+        if ($list) {
+            foreach ($path in $expectedPaths) {
+                if (Find-ByName $list $path) { $count++ }
             }
         }
         if ($count -gt 0 -and $null -eq $coldFirst) {
@@ -312,7 +314,7 @@ try {
         Start-Sleep -Milliseconds 30
     } while ($coldClock.ElapsedMilliseconds -lt 10000)
     $coldAll = $coldClock.ElapsedMilliseconds
-    Write-Output "e2e: cold find main.c feedback=$coldFeedback first=$coldFirst all=$coldAll ms fixtures=$count/$($coldRoots.Count)"
+    Write-Output "e2e: cold find main.c typing=$coldTyping feedback=$coldFeedback first=$coldFirst all=$coldAll ms fixtures=$count/$($coldRoots.Count)"
     if ($count -ne $coldRoots.Count -or $coldFeedback -gt 750 -or $coldFirst -gt 2000 -or $coldAll -gt 10000) {
         Save-AccessibilitySnapshot $window (Join-Path $output 'failure-accessibility.json')
         throw "Cold search incomplete or slow ($count/$($coldRoots.Count), $coldFeedback/$coldFirst/$coldAll ms)"
@@ -1297,6 +1299,7 @@ try {
         vsCodeExistingWindow = $codeVerified
         coldFindFooter = $findProgress
         firstQuery = 'find main.c'
+        firstQueryTypingMs = $coldTyping
         firstQueryFeedbackMs = $coldFeedback
         firstQueryHitMs = $coldFirst
         firstQueryCompleteMs = $coldAll

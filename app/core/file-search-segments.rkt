@@ -55,10 +55,18 @@
              (hash-set! cache token seg)
              (retire! c id token)))
        (sleep 0)]))
-  (define paths (query-list c "SELECT path FROM files INDEXED BY files_pending
-                              WHERE segment=0 ORDER BY path LIMIT ?" capacity))
+  ;; Keep small changes in the indexed delta. Publishing a tiny segment for
+  ;; every watcher batch would make warm lookups slower as the app stays open.
+  (define threshold (cond [(not (query-maybe-value c "SELECT 1 FROM search_segments LIMIT 1")) 1] [flush? 1024] [else capacity]))
+  (define paths
+    (if (and (not (stopped? rt))
+             (query-maybe-value c "SELECT 1 FROM files INDEXED BY files_pending
+                                   WHERE segment=0 LIMIT 1 OFFSET ?" (sub1 threshold)))
+        (query-list c "SELECT path FROM files INDEXED BY files_pending
+                       WHERE segment=0 ORDER BY path LIMIT ?" capacity)
+        '()))
   (define n (length paths))
-  (and (positive? n) (or (= n capacity) flush?) (not (stopped? rt))
+  (and (positive? n) (not (stopped? rt))
        (let* ([seg (build-file-segment paths #:windows? #t)]
               [blob (file-segment->bytes seg)]
               [token (query-value c "SELECT hex(randomblob(16))")])
@@ -134,7 +142,7 @@
                     (string-append "SELECT name,path FROM files WHERE segment=? AND path IN (" qs ") ORDER BY folded_name,path")
                     (vector-ref e 0) chunk)))))
              (take hits (min (length hits) limit)))
-           (define literal (collect #f))
+           (define literal (if (> (string-length q) 1) (collect #f) '()))
            (define pinyin (collect #t))
            ((current-segment-observer) (length entries))
            (cons literal pinyin)))))

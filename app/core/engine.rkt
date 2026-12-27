@@ -55,6 +55,7 @@
          (struct-out result)
          make-engine
          engine-search
+         windows-find?
          engine-run
          engine-start-file-catalog!
          engine-stop!
@@ -1894,10 +1895,18 @@
    ((workflow-provider engine) query)
    ((emoji-provider engine) query)))
 
+(define (windows-find? engine query)
+  (and (eq? (engine-file-search-os engine) 'windows)
+       (string-prefix? (string-downcase (string-trim query)) find-file-prefix)))
+
 (define/contract (engine-search engine query)
   (-> engine? string? (listof (listof string?)))
   (define q (string-trim (or query "")))
-  (define candidates (all-provider-results engine q))
+  ;; Do not dispatch explicit filenames to plugins, web or fuzzy app search.
+  (define candidates
+    (if (windows-find? engine q)
+        ((files-provider engine) q)
+        (all-provider-results engine q)))
   (define pins (engine-favorites engine))
   (define scored
     (for/list ([r (in-list candidates)]

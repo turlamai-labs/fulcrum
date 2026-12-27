@@ -345,7 +345,7 @@
 
 ;; ---- Windows: fixed-volume discovery for the file catalog ----------------
 
-;; One PowerShell call listing the fixed local volumes' drive letters.
+;; Prefer the native drive table. PowerShell is the compatibility path.
 ;; The catalog indexes fixed volumes full-depth (issue #116), so the
 ;; filter matters: DriveType "Fixed" excludes mapped network shares and
 ;; removable/CD media — walking those uninvited could grind through a

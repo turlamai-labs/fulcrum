@@ -2,10 +2,8 @@
 
 ;; Progressive local filename catalog.
 ;;
-;; The scanner is intentionally conservative: production defaults cover the
-;; three common user-facing folders, never an unbounded home/AppData/Library
-;; traversal. Platform indexes continue to provide broader candidates while
-;; this local catalog makes common files independently searchable.
+;; Windows also inventories project folders and the current profile,
+;; with fixed volumes and explicit priorities sharing the scan budget.
 
 (require racket/bool
          racket/file
@@ -287,7 +285,9 @@
         (flush!)
         (yield 'more))))
   (define (read! directory)
-    (define fast (and native? (fast-directory directory)))
+    (define fast
+      (and native?
+           (with-handlers ([exn:fail? (lambda (_) #f)]) (fast-directory directory))))
     (define children (or fast (list-directory directory)))
     (unless children (set! complete? #f))
     (set! directories (add1 directories))
@@ -308,6 +308,7 @@
       (when (cancelled? cancel) (stop 'cancelled))
       (yield 'more))
     ;; Publish shallow results across drives before large subtree walks.
+    (when (cancelled? cancel) (stop 'cancelled))
     (define first (read! root))
     (define rest
       (if volume?
@@ -337,11 +338,43 @@
 (define (profile-noise? path)
   (define home (getenv "USERPROFILE"))
   (and home
-       (let ([parts (explode-path path)] [base (explode-path home)])
-         (and (> (length parts) (length base))
-              (for/and ([x parts] [y base]) (string-ci=? (path->string x) (path->string y)))
-              (let ([name (path->string (list-ref parts (length base)))])
-                (or (string-ci=? name "AppData") (string-prefix? name ".")))))))
+       (let ([parent (path-only path)] [name (file-name-from-path path)])
+         (and name parent
+              (string-ci=? (path->string (path->directory-path home)) (path->string parent))
+              (or (string-ci=? (path->string name) "AppData")
+                  (string-prefix? (path->string name) "."))))))
+
+;; First publication is breadth-first across priority folders, projects,
+;; known folders and drives. Bound both work and memory per root. The
+;; ordinary scan revisits each directory and owns final reconciliation.
+(define (seed-roots! path roots generations cancel ignore?)
+  (define deadline (+ (current-inexact-monotonic-milliseconds) 100))
+  (define (expired?) (or (cancelled? cancel) (> (current-inexact-monotonic-milliseconds) deadline)))
+  (define hits (make-hash))
+  (define pending (for/list ([root roots]) (cons root (list root))))
+  (for ([round (in-range 24)] #:break (or (null? pending) (expired?)))
+    (set! pending
+      (for/list ([entry pending] #:break (expired?)
+                 #:do [(define root (car entry))
+                       (define queue (cdr entry))
+                       (define children
+                         (or (fast-directory (car queue) #:limit 128) '()))
+                       (define dirs
+                         (for/list ([item children]
+                                    #:when (and (car item) (not (ignore? (cdr item)))))
+                           (cdr item)))
+                       (define found
+                         (filter-map (lambda (item) (and (not (car item)) (path->hit (cdr item))))
+                                     children))
+                       (hash-update! hits root (lambda (old) (append found old)) '())
+                       (define next (append (cdr queue) dirs))]
+                 #:when (and (pair? next) (< (length (hash-ref hits root)) 256)))
+        (cons root next))))
+  (define groups
+    (for/list ([(root found) (in-hash hits)] #:when (pair? found))
+      (define key (path->string root))
+      (list key (hash-ref generations key) found)))
+  (and (pair? groups) (not (cancelled? cancel)) (file-index-seed-roots! path groups)))
 
 (define (start-file-catalog! index-path roots
                              #:batch-size [batch-size 1000]
@@ -358,11 +391,15 @@
        (simple-form-path root))
      string=? #:key path->string))
   (define native? (and (eq? (system-type 'os) 'windows) (eq? list-directory safe-directory-list)))
+  (define private-dir (and native? (getenv "FULCRUM_DATA_DIR")))
+  (define root-set
+    (for/hash ([other normalized-roots])
+      (values (string-foldcase (path->string other)) #t)))
   (define (ignore? path)
     (or (ignored-directory? path)
         (and native?
-             (or (for/or ([other normalized-roots])
-                   (string-ci=? (path->string other) (path->string path)))
+             (or (and private-dir (string-ci=? private-dir (path->string path)))
+                 (hash-ref root-set (string-foldcase (path->string path)) #f)
                  (profile-noise? path)))))
   (define cancel (make-semaphore 0))
   ;; Throttle search-revision notifications on large directory trees; always
@@ -431,6 +468,10 @@
                  [(partial) (set! partial? #t)])
                'done)))
          (publish!)
+         (when (and native? (zero? (file-index-count index-path)))
+           (with-handlers ([exn:fail? void])
+             (when (seed-roots! index-path normalized-roots root-generations cancel ignore?)
+               (notify-progress! #t))))
          (let rotate ([active cursors])
            (unless (or (null? active) (cancelled? cancel))
              (rotate (for/list ([cursor (in-list active)]
@@ -516,7 +557,9 @@
           best)))
   (cond
     [(not root-str) #f]
-    [(and (eq? (system-type 'os) 'windows) (profile-noise? dir-path)) #f]
+    [(and (eq? (system-type 'os) 'windows) (getenv "FULCRUM_DATA_DIR")
+          (catalog-root-contains? (string-foldcase (getenv "FULCRUM_DATA_DIR"))
+                                  (string-foldcase dir-str))) #f]
     ;; The walker never descends ignored trees (node_modules, the system
     ;; drive's Windows/Users roots, …), but a drive-root watcher still
     ;; reports changes inside them; reconciling those would index exactly
@@ -542,6 +585,8 @@
                                (if (string-contains? prefix "\\") "\\" "/")
                                (car parts))))
           (or (ignored-directory? child-str)
+              (and (eq? (system-type 'os) 'windows) (profile-noise? (string->path child-str)))
+              (link-exists? child-str)
               (loop (cdr parts) child-str))]))
      #f]
     [else

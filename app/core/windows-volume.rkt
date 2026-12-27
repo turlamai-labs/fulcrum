@@ -27,7 +27,7 @@
 (define next-file
   (api "FindNextFileW" (_fun #:abi winapi #:save-errno 'windows _intptr _bytes -> _int)))
 (define close-find (api "FindClose" (_fun #:abi winapi _intptr -> _int)))
-(define (fast-directory directory)
+(define (fast-directory directory #:limit [limit #f])
   (and first-file next-file close-find
        (let* ([buffer (make-bytes 592)]
               [handle (first-file (path->string (build-path directory "*")) 1 buffer 0 #f 2)])
@@ -35,7 +35,7 @@
              (and (= (saved-errno) 2) '())
              (dynamic-wind void
                (lambda ()
-                 (let loop ([out '()])
+                 (let loop ([out '()] [remaining limit])
                    (define attrs (le32 buffer 0))
                    (define end (for/first ([i (in-range 44 564 2)]
                                            #:when (and (zero? (bytes-ref buffer i))
@@ -45,9 +45,10 @@
                      (if (or (member name '("." "..")) (bitwise-bit-set? attrs 10))
                          out
                          (cons (cons (bitwise-bit-set? attrs 4) (build-path directory name)) out)))
-                   (if (zero? (next-file handle buffer))
-                       (and (= (saved-errno) 18) (reverse items))
-                       (loop items))))
+                   (cond
+                     [(and remaining (= remaining 1)) (reverse items)]
+                     [(zero? (next-file handle buffer)) (and (= (saved-errno) 18) (reverse items))]
+                     [else (loop items (and remaining (sub1 remaining)))])))
                (lambda () (close-find handle)))))))
 
 (define open-volume
@@ -145,7 +146,7 @@
                         (found r)))
     (error 'journal "missing parent")))
 
-(define (volume-changes! h old now visit! yield!)
+(define (volume-changes! h old now visit! yield! #:include? [include? (lambda (_) #t)])
   (unless (valid-checkpoint? now old) (error 'journal "expired checkpoint"))
   (define parents (make-hash))
   (define (resolve id [depth 0])
@@ -169,7 +170,7 @@
       (define next
         (parse-usn! block
           (lambda (r)
-            (define parts (resolve (record-parent r)))
+            (define parts (and (include? r) (resolve (record-parent r))))
             (when parts (visit! parts r)))))
       (unless (> next cursor) (error 'journal "stalled replay"))
       (yield!)
