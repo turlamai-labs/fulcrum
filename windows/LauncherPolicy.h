@@ -12,6 +12,14 @@ inline Display display(std::string_view value) {
   return Display::pointer;
 }
 
+// File titles are basenames. Refreshing an action must preserve its path.
+template<class Row>
+bool same_action(Row const& selected, Row const& candidate) {
+  if (selected.id != candidate.id || selected.title != candidate.title) return false;
+  return (selected.id != "file.open" && selected.id != "file.reveal") ||
+         selected.arg == candidate.arg;
+}
+
 // Resolve fresh candidates before activation. Never persist monitor handles.
 template<class Monitor>
 Monitor target(Display policy, Monitor pointer, Monitor active, Monitor primary) {
