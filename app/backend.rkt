@@ -2069,10 +2069,14 @@
   (state-set! theme (settings-get manager 'theme))
   (state-set! hotkey (settings-get manager 'hotkey))
   (state-set! language (settings-get manager 'language))
-  (void engine)
+  ;; Yield to the launcher's first request. An earlier find joins the same worker.
+  (define warmup
+    (and (eq? (system-type 'os) 'windows)
+         (thread (lambda () (sleep 0.15) (engine-start-file-catalog! engine)))))
   (dynamic-wind
     void
     (lambda () (serve-fds in-fd out-fd))
     (lambda ()
+      (when warmup (thread-wait warmup))
       (engine-stop! engine)
       (ai-session-close! ai-service))))

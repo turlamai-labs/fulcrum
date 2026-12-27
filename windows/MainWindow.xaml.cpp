@@ -1983,11 +1983,11 @@ void MainWindow::DismissDetailPanel() {
 }
 
 void MainWindow::RefreshForRevision() {
-  // Do not restart a running timer. Batches arrive every 750 ms and
-  // restarting a 1200 ms timer postponed all results until the scan ended.
+  // Never postpone an already scheduled repaint during a continuous scan.
   if (quitting_ || actions_mode_ || query_timer_.IsRunning() ||
       revision_timer_.IsRunning()) return;
-  revision_timer_.Interval(std::chrono::milliseconds{1200});
+  revision_timer_.Interval(std::chrono::milliseconds{
+      launcher::file_query(std::wstring(QueryBox().Text())) ? 100 : 1200});
   revision_timer_.Start();
 }
 

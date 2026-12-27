@@ -35,7 +35,7 @@
          "emoji.rkt"
          "file-catalog.rkt"
          "file-query.rkt"
-         (only-in "file-index.rkt" file-index-exact-page)
+         (only-in "file-index.rkt" file-index-exact-page start-index-segments! stop-segments!)
          "linux-catalog.rkt"
          "files.rkt"
          "fs-watch.rkt"
@@ -76,7 +76,7 @@
 
 (struct engine
   (apps-index apps-prepared clipboard snippets quicklinks bindings plugins syscmds recents-path recents recents-lock max-results file-index-path file-catalog-roots file-catalog-worker file-catalog-lock file-catalog-nudge file-catalog-live catalog-arm-thread catalog-arm-stop workflows
-   file-search-os file-platform-search file-platform file-last-pass prefs hidden-apps favorites-path favorites)
+   file-search-os file-platform-search file-platform file-last-pass segments prefs hidden-apps favorites-path favorites)
   #:mutable)
 
 ;; Preferences (#241). The engine holds no settings manager — the backend
@@ -112,7 +112,7 @@
 ;; upsert, then the revision nudge repaints the open query. macOS and Linux
 ;; keep the synchronous stage: mdfind/locate answer in milliseconds and
 ;; their hosts do not repaint on a revision nudge.
-(define file-platform-debounce-seconds 0.6)
+(define file-platform-debounce-seconds 0.2)
 
 ;; Retain the last completed pass briefly across revision-triggered repaints.
 ;; Always check the live catalog first so a newly indexed file wins.
@@ -928,6 +928,8 @@
                                 #:before-list (lambda (dir) (monitor-add! monitor dir))
                                 #:on-progress (engine-file-catalog-nudge engine)))
          (set-engine-file-catalog-worker! engine worker)
+         (when (eq? (engine-file-search-os engine) 'windows)
+           (set-engine-segments! engine (start-index-segments! (engine-file-index-path engine))))
          ;; Windows uses its WinUI watcher. Linux arms during the walk,
          ;; and consumes queued events only after the scanner commits.
          (when monitor
@@ -961,7 +963,7 @@
              "reconciled"
              "outside")))
      (when (string=? outcome "reconciled")
-       (engine-file-catalog-nudge engine))
+       ((engine-file-catalog-nudge engine)))
      outcome]))
 
 ;; True once the catalog's scan has finished (the watcher keeps it live
@@ -985,6 +987,9 @@
   ;; disconnecting.
   (define worker (engine-file-catalog-worker engine))
   (when worker (stop-file-catalog! worker))
+  (when (engine-segments engine)
+    (stop-segments! (engine-file-index-path engine) (engine-segments engine))
+    (set-engine-segments! engine #f))
   (define arm (engine-catalog-arm-thread engine))
   (when (and arm (not (thread-dead? arm)))
     ;; Signal first: the arm thread skips arming after a stop, so it
@@ -1574,6 +1579,7 @@
           file-platform-search
           (box #f)
           (box #f)
+          #f
           pref-thunk
           hidden-apps-thunk (favorites-path) (load-favorites)))
 

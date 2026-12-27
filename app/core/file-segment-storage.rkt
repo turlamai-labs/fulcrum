@@ -2,7 +2,7 @@
 ;; Version 3 stores literal and pinyin postings (V1/V2 remain readable). All integers are unsigned LE.
 ;; SHA-1 detects accidental corruption, not malicious modification.
 (require file/sha1 racket/file racket/path ffi/unsafe ffi/winapi "file-segment.rkt")
-(provide file-segment-save! file-segment-load)
+(provide file-segment-save! file-segment-load file-segment->bytes bytes->file-segment)
 
 (define magic-v1 #"FULIDX01")
 (define magic-v2 #"FULIDX02")
@@ -129,8 +129,22 @@
     (lambda () (when (file-exists? temp) (delete-file temp))))
   (void))
 
+;; The production catalog commits a V3 blob and its membership in one transaction.
+(define (file-segment->bytes index)
+  (define out (open-output-bytes))
+  (encode index out)
+  (define payload (get-output-bytes out))
+  (when (> (bytes-length payload) max-payload) (invalid))
+  (bytes-append magic-v3 (integer->integer-bytes (bytes-length payload) 4 #f #f)
+                (sha1-bytes (open-input-bytes payload)) payload))
+
+(define (bytes->file-segment data)
+  (load-port (open-input-bytes data)))
+
 (define (file-segment-load path)
-  (define in (open-input-file path))
+  (load-port (open-input-file path)))
+
+(define (load-port in)
   (dynamic-wind
     void
     (lambda ()

@@ -18,9 +18,11 @@
          racket/set
          racket/string
          "path-normalize.rkt"
+         "file-search-segments.rkt"
          "search-normalize.rkt")
 
-(provide file-index-count
+(provide start-index-segments! stop-segments!
+         file-index-count
          (struct-out file-index-query)
          file-index-page
          file-index-exact-page
@@ -180,6 +182,9 @@
 ;; committed rows. The in-transaction version re-check covers other
 ;; processes sharing the same index path.
 (define initialize-lock (make-semaphore 1))
+
+(define (start-index-segments! path)
+  (start-segments! path (lambda () (call-with-semaphore initialize-lock (lambda () (connect path))))))
 
 (define (call-with-index path default proc [recovery? #t])
   (with-handlers
@@ -519,6 +524,9 @@
               (call-with-query-index
                path
                (lambda (connection)
+          (call-with-transaction connection (lambda ()
+          (define bound (min limit max-candidates))
+          (define segments (segment-lookup path connection q bound))
           ;; Appending the greatest Unicode scalar creates an exclusive upper
           ;; bound for every string beginning with q under SQLite BINARY order.
           (define upper (string-append q "\U0010FFFF"))
@@ -538,14 +546,16 @@
              "SELECT name,path FROM files WHERE folded_name >= ? AND folded_name < ? ORDER BY folded_name,path LIMIT ?"
              q upper (min limit max-candidates)))
           (define pinyin-rows
+            (append (if segments (cdr segments) '())
             (query-rows
              connection
              (string-append
               "SELECT files.name,files.path FROM file_pinyin "
               "JOIN files ON files.path=file_pinyin.path "
               "WHERE file_pinyin.term >= ? AND file_pinyin.term < ? "
+              (if segments "AND files.segment=0 " "")
               "ORDER BY file_pinyin.term,files.path LIMIT ?")
-             q upper (min limit max-candidates)))
+             q upper bound)))
           ;; The prefix range is already sorted by folded_name, so literal
           ;; full-name matches occur first. Promote them before the stem
           ;; tier before sampling any drives hidden by the prefix limit.
@@ -571,18 +581,21 @@
             ;; A visible page can be full long before the ranking pool is.
             (if (and (< (length base-hits) (min limit fill-limit))
                      (>= (string-length q) 2))
-                (query-rows
-                 connection
-                 "SELECT name,path FROM files WHERE folded_name LIKE ? ESCAPE '\\' ORDER BY folded_name,path LIMIT ?"
-                 (string-append "%" (like-escape q) "%")
-                 (min limit max-candidates))
+                (append
+                 (if segments (car segments) '())
+                 (query-rows
+                  connection
+                  (string-append "SELECT name,path FROM files "
+                                 (if segments "INDEXED BY files_pending WHERE segment=0 AND " "WHERE ")
+                                 "folded_name LIKE ? ESCAPE '\\' ORDER BY folded_name,path LIMIT ?")
+                  (string-append "%" (like-escape q) "%") bound))
                 '()))
           (define hits
             (remove-duplicates
              (append base-hits (map row->hit infix-rows))
              string=?
              #:key (lambda (hit) (file-path-key (cdr hit)))))
-          (file-index-page connection hits limit)))])
+          (file-index-page connection hits limit)))))])
        (if hits
            (file-index-query hits 'ok)
            (file-index-query '() 'error)))]))
