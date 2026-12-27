@@ -35,6 +35,7 @@
          "emoji.rkt"
          "file-catalog.rkt"
          "file-query.rkt"
+         (only-in "file-index.rkt" file-index-exact-page)
          "linux-catalog.rkt"
          "files.rkt"
          "fs-watch.rkt"
@@ -75,7 +76,7 @@
 
 (struct engine
   (apps-index apps-prepared clipboard snippets quicklinks bindings plugins syscmds recents-path recents recents-lock max-results file-index-path file-catalog-roots file-catalog-worker file-catalog-lock file-catalog-nudge file-catalog-live catalog-arm-thread catalog-arm-stop workflows
-   file-search-os file-platform-search file-platform file-last-miss prefs hidden-apps favorites-path favorites)
+   file-search-os file-platform-search file-platform file-last-pass prefs hidden-apps favorites-path favorites)
   #:mutable)
 
 ;; Preferences (#241). The engine holds no settings manager — the backend
@@ -113,9 +114,9 @@
 ;; their hosts do not repaint on a revision nudge.
 (define file-platform-debounce-seconds 0.6)
 
-;; Retain one terminal miss briefly across revision-triggered repaints.
+;; Retain the last completed pass briefly across revision-triggered repaints.
 ;; Always check the live catalog first so a newly indexed file wins.
-(struct file-miss (text status until))
+(struct file-pass (text status until))
 (struct file-platform-worker (pending active thread custodian) #:mutable)
 
 (define (engine-schedule-file-platform! engine text visible)
@@ -124,12 +125,12 @@
    (engine-file-catalog-lock engine)
    (lambda ()
      (define worker (unbox (engine-file-platform engine)))
-     (define last (unbox (engine-file-last-miss engine)))
+     (define last (unbox (engine-file-last-pass engine)))
      (define active (and worker (file-platform-worker-active worker)))
      (cond
-       [(and last (null? visible) (equal? text (file-miss-text last))
-             (< (current-inexact-monotonic-milliseconds) (file-miss-until last)))
-        (file-miss-status last)]
+       [(and last (equal? text (file-pass-text last))
+             (< (current-inexact-monotonic-milliseconds) (file-pass-until last)))
+        (file-pass-status last)]
        [(and active (equal? text (car active))
              (not (sync/timeout 0 (semaphore-peek-evt (cdr active)))))
         'pending]
@@ -137,7 +138,7 @@
         ;; The serial worker must not let a slow prefix crawl hold the final
         ;; filename behind a full PowerShell timeout. Never interrupt a
         ;; same-text repaint, or another engine's independent search.
-        (set-box! (engine-file-last-miss engine) #f)
+        (set-box! (engine-file-last-pass engine) #f)
         (when (and active (not (equal? text (car active))))
           (semaphore-post (cdr active)))
         (set-box! (file-platform-worker-pending worker) request)
@@ -145,7 +146,7 @@
        [else
         (define custodian (make-custodian))
         (define worker (file-platform-worker (box request) #f #f custodian))
-        (set-box! (engine-file-last-miss engine) #f)
+        (set-box! (engine-file-last-pass engine) #f)
         (set-box! (engine-file-platform engine) worker)
         (set-file-platform-worker-thread!
          worker
@@ -183,7 +184,7 @@
          (with-handlers ([exn:fail? (lambda (_) (file-search-result '() 'unavailable #f))])
            (parameterize ([current-file-pass-cancel (semaphore-peek-evt cancel)])
              ((engine-file-platform-search engine)
-              text 8 #:os (engine-file-search-os engine)
+              text (engine-max-results engine) #:os (engine-file-search-os engine)
               #:index-path (engine-file-index-path engine)
               #:catalog-ready? (engine-catalog-ready? engine)))))
        (define repaint?
@@ -195,12 +196,12 @@
             (cond
               [(or (not (eq? worker (unbox slot))) (unbox pending)
                    (sync/timeout 0 (semaphore-peek-evt cancel))) #f]
-              [(and (null? visible) (null? hits))
-               (set-box! (engine-file-last-miss engine)
-                         (file-miss text (file-search-result-status search)
-                                    (+ (current-inexact-monotonic-milliseconds) 3000)))
-               #t]
-              [else (and (pair? hits) (not (equal? hits visible)))]))))
+              [else
+               (set-box! (engine-file-last-pass engine)
+                         (file-pass text (file-search-result-status search)
+                                     (+ (current-inexact-monotonic-milliseconds) 3000)))
+               (or (and (null? visible) (null? hits))
+                   (and (pair? hits) (not (equal? hits visible))))]))))
        ;; Never call into the host under the lock. A completed miss also
        ;; needs a repaint to replace the pending row with a final answer.
        (when repaint?
@@ -1065,7 +1066,8 @@
                    (lambda (_) (list (notice "File index unavailable" "Type file index to check progress")))])
     (define filter (compile-file-query text))
     (engine-start-file-catalog! engine)
-    (define page (query-catalog (engine-file-index-path engine) filter))
+    (define page (query-catalog (engine-file-index-path engine) filter
+                                #:limit (engine-max-results engine)))
     (define files
       (for/list ([hit (in-list (query-page-hits page))])
         (result "file.open" (car hit) (cdr hit) "File" (cdr hit) "doc" ""
@@ -1078,6 +1080,37 @@
        (list (notice "Only part of the index was searched"
                      "Narrow the scope with in: or add a filename prefix"))]
       [else (list (notice "No indexed files match" "Change the pattern or check file index"))])))
+
+(define (file-open-result hit)
+  (result "file.open" (car hit) (cdr hit) "File" (cdr hit) "doc" "" "" (car hit) 85))
+
+;; A screenful of identical filenames must not be the end of the list.
+;; Keep WinUI's visual tree bounded even for very common names. The page
+;; number lives in the query, so paints, other clients and new keystrokes
+;; never share a mutable cursor.
+(define (windows-exact-results engine name page #:explicit? [explicit? #f])
+  (define size 64)
+  (define hits (file-index-exact-page (engine-file-index-path engine) name page size))
+  (define (navigate target)
+    (define text (if (= target 1) (string-append "find " name)
+                     (format "find page:~a ~a" target name)))
+    (define lang (engine-pref engine 'language))
+    (define zh? (or (equal? lang "zh")
+                    (and (not (equal? lang "en"))
+                         (string-prefix? (system-language+country) "zh"))))
+    (result "file.page"
+            (if (> target page)
+                (if zh? "下一批结果" "Next matches")
+                (if zh? "上一批结果" "Previous matches"))
+            text "File" text "doc" "" "" "" 0))
+  (and hits
+       (or (and explicit? (or (pair? hits) (> page 1)))
+           (> (length hits) (engine-max-results engine)))
+       (append
+        (map file-open-result
+             (rank-file-hits name (take hits (min size (length hits))) size))
+        (if (> (length hits) size) (list (navigate (add1 page))) '())
+        (if (> page 1) (list (navigate (sub1 page))) '()))))
 
 ;; `find <query>` claims file search. All three platforms have a real
 ;; provider (files.rkt); the honest row below appears only when the
@@ -1095,6 +1128,13 @@
       [(member lowered file-index-status-queries)
        (list (file-index-status-row engine))]
       [(not (string-prefix? lowered find-file-prefix)) '()]
+      [(and (eq? (engine-file-search-os engine) 'windows)
+            (regexp-match #px"^page:([1-9][0-9]{0,8}) +(.+)$"
+                          (string-trim (substring query (string-length find-file-prefix)))))
+       => (lambda (m)
+            (engine-start-file-catalog! engine)
+            (or (windows-exact-results engine (caddr m) (string->number (cadr m)) #:explicit? #t)
+                (list (file-search-empty-row engine))))]
       [(advanced-query? (string-trim (substring query (string-length find-file-prefix))))
        (advanced-file-results engine (string-trim (substring query (string-length find-file-prefix))))]
       [else
@@ -1110,7 +1150,7 @@
                (define search
                  ((engine-file-platform-search engine)
                   text
-                  8
+                  (engine-max-results engine)
                   #:os (engine-file-search-os engine)
                   #:index-path (engine-file-index-path engine)
                   #:catalog-ready? (engine-catalog-ready? engine)
@@ -1123,7 +1163,7 @@
                (define pass
                  (and background? (>= (string-length text) 2)
                       (memq status '(ok deferred))
-                      (< (length (file-search-result-hits search)) 8)
+                      (< (length (file-search-result-hits search)) (engine-max-results engine))
                       (engine-schedule-file-platform! engine text (file-search-result-hits search))))
                (case (if (eq? status 'deferred)
                          (case pass
@@ -1136,15 +1176,13 @@
                                 "Single-character searches use the local file index only"
                                 "File" "" "doc" "" "Index only" "find file search" 85))]
                  [(ok)
-                  (let ([hits (file-search-result-hits search)])
-                    (if (null? hits)
-                        (list (file-search-empty-row engine))
-                        (for/list ([hit (in-list hits)])
-                          (result "file.open" (car hit)
-                                  (cdr hit) "File"
-                                  (cdr hit) "doc" "" ""
-                                  (car hit)
-                                  85))))]
+                  (define hits (file-search-result-hits search))
+                  (cond
+                    [(null? hits) (list (file-search-empty-row engine))]
+                    [(and background? (>= (length hits) (engine-max-results engine))
+                          (andmap (lambda (hit) (string-ci=? text (car hit))) hits)
+                          (windows-exact-results engine text 1)) => values]
+                    [else (map file-open-result hits)])]
                  [(deferred)
                   ;; A catalog miss on Windows while the background pass
                   ;; runs; once the scan is under way the progress row is
@@ -1893,7 +1931,11 @@
                     #:unless (member (favorite-key engine (result-id (cdr pr)) (result-arg (cdr pr))) pins))
            pr))))
   (define top
-    (take ranked (min (engine-max-results engine) (length ranked))))
+    ;; File batches are already bounded by their provider. Keep the
+    ;; configured cap for unrelated rows, including fuzzy app matches.
+    (take ranked (min (max (engine-max-results engine)
+                           (count (lambda (pr) (string=? (result-kind (cdr pr)) "File")) ranked))
+                      (length ranked))))
   (for/list ([r (in-list (map cdr top))])
     (define meta (row-meta engine q r))
     (if (string=? meta "")

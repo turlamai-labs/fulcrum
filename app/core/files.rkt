@@ -224,7 +224,7 @@
                              (cdr (vector-ref b 1)))
                 (> a-score b-score)))))
   (define ranked (map (lambda (entry) (vector-ref entry 1)) sorted))
-  (take-min (spread-exact-drive-hits (string-trim query) ranked) limit))
+  (take-min (spread-drive-hits ranked) limit))
 
 ;; Keep "no matches", "no tool", and "tool timed out" distinct. The old
 ;; list-only API collapsed all three to '(), which made stock Ubuntu's slow
@@ -232,7 +232,9 @@
 (define (file-search/status query [limit 8]
                             #:os [os (system-type 'os)]
                             #:resolve [resolver resolve-program]
-                            #:run [runner run-command/cancellable]
+                            #:run [runner (if (eq? os 'windows)
+                                              run-command/complete-lines
+                                              run-command/cancellable)]
                             #:index-path [index-path #f]
                             #:catalog-ready? [catalog-ready? #f]
                             #:platform-stage? [platform-stage? #t])
@@ -250,13 +252,12 @@
   (define cached (if cache-result (file-index-query-hits cache-result) '()))
   (define cache-error?
     (and cache-result (eq? (file-index-query-status cache-result) 'error)))
-  ;; The live catalog is the authoritative source on Windows once its scan
-  ;; completes: the watcher reconciles every mutation, so spawning
-  ;; powershell.exe per query adds seconds of latency for coverage the
-  ;; catalog already holds. A thin or still-scanning catalog keeps the
-  ;; platform stage to fill the gaps and seed the index.
-  (define skip-platform? (or (not platform-stage?)
-                             (and catalog-ready? (pair? cached))))
+  ;; A finished catalog only covers its own roots. A thin Windows
+  ;; page can still be filled by SYSTEMINDEX in the background.
+  (define skip-platform?
+    (or (not platform-stage?)
+        (and catalog-ready? (pair? cached)
+             (or (not (eq? os 'windows)) (>= (length cached) limit)))))
   (if (or (false? backend) skip-platform?)
       (begin
         ;; No platform stage runs on this branch; a claimed handle must not
@@ -393,7 +394,7 @@
 ;; One PowerShell invocation for explicit find only, inside a 9-second budget:
 ;;   1. User's shell-known Desktop, Documents and Downloads, including
 ;;      redirected OneDrive folders — avoid being starved by broken OLE DB.
-;;   2. Windows Search (SYSTEMINDEX), but only if no known-folder matches.
+;;   2. Windows Search (SYSTEMINDEX), independently capped at 128 hits.
 ;;   3. Ready mapped network drives, bounded (Depth 3, 128 hits), only if
 ;;      neither earlier tier found files — the background catalog never
 ;;      walks shares (issue #116), but an explicit query is user intent.
@@ -429,7 +430,10 @@
    "Select-Object -First 128 -ExpandProperty FullName)}catch{};"
    "if($out.Count -ge 128){break}"
    "};"
-   "if($out.Count -eq 0){try{"
+   ;; Flush known-folder paths before opening OLE DB. If the provider
+   ;; hangs, the caller can still use complete lines from the first tier.
+   "$known=@($out|Select-Object -Unique -First 128);$known;$out=@();"
+   "try{"
    "$c=New-Object System.Data.OleDb.OleDbConnection(\"Provider=Search.CollatorDSO;Extended Properties='Application=Windows'\");"
    "$c.Open();$cmd=$c.CreateCommand();"
    ;; Word breakers can split a literal filename such as main.c. Try
@@ -445,13 +449,13 @@
    "$r=$cmd.ExecuteReader();while($r.Read()){$out+=$r.GetString(0)};$r.Close()"
    "}"
    "};$c.Close()"
-   "}catch{}};"
+   "}catch{};"
    ;; Bounded mapped-network tier: explicit find only, and only when the
    ;; known folders and the OS index found nothing. The background catalog
    ;; still never walks network shares (issue #116); an explicit query is
    ;; the user's intent, so ready mapped drives get a shallow, capped pass
    ;; (Depth 3, 128 hits) instead of being invisible to every tier.
-   "if($out.Count -eq 0){"
+   "if($known.Count -eq 0 -and $out.Count -eq 0){"
    "$net=@([System.IO.DriveInfo]::GetDrives()|"
    "Where-Object{$_.DriveType -eq 'Network' -and $_.IsReady}|"
    "ForEach-Object{$_.Name});"
@@ -466,7 +470,7 @@
    ;; decode and knows how to retain UNC authorities and arbitrary drives.
    ;; Stripping file:/+ here destroyed the leading //server/share.
    "$out|Select-Object -Unique -First 128"
-   "}else{"
+   "}elseif($known.Count -eq 0){"
    "Get-ChildItem -Path $env:USERPROFILE -Recurse -Depth 3 -Filter ('*'+$q+'*') -File -ErrorAction SilentlyContinue|Select-Object -First 128 -ExpandProperty FullName"
    "}"))
 

@@ -19,6 +19,7 @@
 
 (provide run-command
          run-command/cancellable
+         run-command/complete-lines
          spawn-command
          resolve-program)
 
@@ -62,7 +63,7 @@
       program
       (find-executable-path program)))
 
-(define (run-command* program args timeout-ms cancel-evt)
+(define (run-command* program args timeout-ms cancel-evt [keep-lines? #f])
   (with-handlers ([exn:fail? (lambda (_) #f)])
     (define resolved (or (resolve-program program)
                          (error 'run-command
@@ -106,10 +107,16 @@
     (close-input-port stderr)
     (cond
       [(eq? outcome 'cancelled) 'cancelled]
-      [(and exited
-            (pair? stdout-result)
-            (eq? (car stdout-result) 'ok))
-       (cadr stdout-result)]
+      [(and (pair? stdout-result) (eq? (car stdout-result) 'ok))
+       (define output (cadr stdout-result))
+       (cond
+         [exited output]
+         ;; Only opt-in line protocols can salvage a timed-out child.
+         ;; Discard the interrupted final path and never salvage a cancellation.
+         [keep-lines?
+          (define complete (regexp-match #rx"^.*\n" output))
+          (and complete (car complete))]
+         [else #f])]
       [else #f])))
 
 (define/contract (run-command program args #:timeout-ms [timeout-ms 2000])
@@ -126,6 +133,9 @@
        (#:timeout-ms (and/c exact-integer? (>/c 0)))
        (or/c string? #f 'cancelled))
   (run-command* program args timeout-ms cancel-evt))
+
+(define (run-command/complete-lines program args #:timeout-ms timeout-ms #:cancel-evt cancel-evt)
+  (run-command* program args timeout-ms cancel-evt #t))
 
 (define/contract (spawn-command program args)
   (-> path-string? (listof path-string?) boolean?)

@@ -10,9 +10,9 @@
 ;; POSIX paths keep their slashes: on macOS/Linux a backslash is a legal
 ;; filename character, never a separator.
 
-(require racket/string)
+(require racket/list racket/string)
 
-(provide spread-exact-drive-hits
+(provide spread-drive-hits
          windows-path-form?
          normalize-file-path
          file-path-key)
@@ -35,23 +35,31 @@
   (if (windows-path-form? path)
       (string-foldcase path)
       path))
-;; Apply before BOTH limits (catalog candidates and visible rows). Only
-;; repeated Windows exact matches compete for representation. Preserve the
-;; existing score order within each group and leave other queries alone.
-(define (spread-exact-drive-hits query hits)
-  (define seen (make-hash))
-  (define first '())
-  (define rest '())
-  (for ([hit (in-list hits)])
-    (define path (cdr hit))
-    (define drive (and (string-ci=? query (car hit))
-                       (regexp-match? #px"^[A-Za-z]:[/\\\\]" path)
-                       (char-upcase (string-ref path 0))))
-    (cond
-      [(and drive (not (hash-ref seen drive #f)))
-       (hash-set! seen drive #t)
-       (set! first (cons hit first))]
-      [else (set! rest (cons hit rest))]))
-  (if (< (hash-count seen) 2)
+
+;; Only reorder slots belonging to the same filename. A second drive's
+;; main.c should precede repeated copies even for "main" or "ain", without
+;; promoting a different, lower-ranked filename above an exact match.
+(define (spread-drive-hits hits)
+  (define (name hit) (string-foldcase (car hit)))
+  (define by-name (make-hash))
+  (for ([group (in-list (group-by name hits))] #:when (pair? (cdr group)))
+    (define seen (make-hash))
+    (define-values (first rest)
+      (partition
+       (lambda (hit)
+         (define path (cdr hit))
+         (and (regexp-match? #px"^[A-Za-z]:[/\\\\]" path)
+              (let ([drive (char-upcase (string-ref path 0))])
+                (and (not (hash-ref seen drive #f))
+                     (begin (hash-set! seen drive #t) #t)))))
+       group))
+    (when (> (hash-count seen) 1)
+      (hash-set! by-name (name (car group)) (append first rest))))
+  (if (hash-empty? by-name)
       hits
-      (append (reverse first) (reverse rest))))
+      (for/list ([hit (in-list hits)])
+        (define key (name hit))
+        (define pending (hash-ref by-name key #f))
+        (cond
+          [pending (hash-set! by-name key (cdr pending)) (car pending)]
+          [else hit]))))
