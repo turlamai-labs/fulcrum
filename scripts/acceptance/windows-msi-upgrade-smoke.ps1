@@ -7,6 +7,7 @@
 param(
   [string]$OldVersion = "0.13.1",
   [string]$NewVersion = "0.13.2",
+  [string]$CandidateMsi = "",
   [switch]$CheckEvents
 )
 $ErrorActionPreference = "Stop"
@@ -236,6 +237,7 @@ function Get-OfficialMsi([string]$version) {
   Invoke-WebRequest -Uri "$base/$filename" -OutFile $destination -MaximumRedirection 5
   # Recent releases publish SHA256SUMS instead of individual sidecars.
   $pinned = @{
+    "0.20.1" = "eed8c238888ee4c9f7916932ef83cc55c70870a39e675103f6e160061f20ce59"
     "0.19.3" = "6fb782916fc962224d6064fb7e51f975b2b2ae2294c9e0d6308271f7470493f5"
     "0.19.5" = "4f625adcd16a7b46243bd99e21289c8e3a9af3393177483d52ab278c2e1ea4e8"
   }
@@ -294,7 +296,13 @@ try {
   }
 
   $old = Get-OfficialMsi $OldVersion
-  $new = Get-OfficialMsi $NewVersion
+  if ($CandidateMsi) {
+    $new = (Get-Item -LiteralPath $CandidateMsi -ErrorAction Stop).FullName
+    $before = (Get-FileHash -LiteralPath $new -Algorithm SHA256).Hash
+    Write-Host "Testing candidate MSI SHA256 $before"
+  } else {
+    $new = Get-OfficialMsi $NewVersion
+  }
 
   Invoke-Msi "i" $old "install-old"
   $installed = $true
@@ -328,6 +336,9 @@ try {
     throw "Older MSI unexpectedly accepted a downgrade (exit $($downgrade.ExitCode))"
   }
   Require-InstalledVersion $NewVersion
+  if ($CandidateMsi -and (Get-FileHash -LiteralPath $new -Algorithm SHA256).Hash -ne $before) {
+    throw "Candidate MSI changed during verification"
+  }
   Write-Host "PASS: older MSI downgrade rejected without damaging the newer installation"
 } finally {
   if ($installed) {
