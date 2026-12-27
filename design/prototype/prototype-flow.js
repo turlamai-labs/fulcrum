@@ -35,7 +35,11 @@
        const selected=visible.includes(selection)?selection:visible[0];
        selectRows(rows,selected);
        const count=visible.length===1?'1 result':visible.length+' results';
-       $('.foot .status',panel).textContent=count+(visible.length>files.resultLimit?' · scroll for more':'');
+       const status=$('.foot .status',panel);
+       const progress=new URLSearchParams(location.search).get('progress');
+       status.textContent=input.startsWith('find ') && progress==='index' ? 'Indexing files… 1,024 scanned' :
+         input.startsWith('find ') && progress==='search' ? 'Searching more locations…' :
+         count+(visible.length>files.resultLimit?' · scroll for more':'');
        resultsList.hidden=visible.length===0;
        resultsList.style.maxHeight='';
        if(visible.length){

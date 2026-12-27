@@ -119,8 +119,7 @@
 (struct file-pass (text status until))
 (struct file-platform-worker (pending active thread custodian) #:mutable)
 
-(define (engine-schedule-file-platform! engine text visible)
-  (define request (cons text visible))
+(define (engine-schedule-file-platform! engine text)
   (call-with-semaphore
    (engine-file-catalog-lock engine)
    (lambda ()
@@ -141,11 +140,11 @@
         (set-box! (engine-file-last-pass engine) #f)
         (when (and active (not (equal? text (car active))))
           (semaphore-post (cdr active)))
-        (set-box! (file-platform-worker-pending worker) request)
+        (set-box! (file-platform-worker-pending worker) text)
         'pending]
        [else
         (define custodian (make-custodian))
-        (define worker (file-platform-worker (box request) #f #f custodian))
+        (define worker (file-platform-worker (box text) #f #f custodian))
         (set-box! (engine-file-last-pass engine) #f)
         (set-box! (engine-file-platform engine) worker)
         (set-file-platform-worker-thread!
@@ -174,12 +173,11 @@
        (lambda ()
          (define next (unbox pending))
          (set-box! pending #f)
-         (set-file-platform-worker-active! worker (and next (cons (car next) cancel)))
+         (set-file-platform-worker-active! worker (and next (cons next cancel)))
          next)))
     (cond
       [request
-       (define text (car request))
-       (define visible (cdr request))
+       (define text request)
        (define search
          (with-handlers ([exn:fail? (lambda (_) (file-search-result '() 'unavailable #f))])
            (parameterize ([current-file-pass-cancel (semaphore-peek-evt cancel)])
@@ -192,7 +190,6 @@
           (engine-file-catalog-lock engine)
           (lambda ()
             (set-file-platform-worker-active! worker #f)
-            (define hits (file-search-result-hits search))
             (cond
               [(or (not (eq? worker (unbox slot))) (unbox pending)
                    (sync/timeout 0 (semaphore-peek-evt cancel))) #f]
@@ -200,10 +197,9 @@
                (set-box! (engine-file-last-pass engine)
                          (file-pass text (file-search-result-status search)
                                      (+ (current-inexact-monotonic-milliseconds) 3000)))
-               (or (and (null? visible) (null? hits))
-                   (and (pair? hits) (not (equal? hits visible))))]))))
-       ;; Never call into the host under the lock. A completed miss also
-       ;; needs a repaint to replace the pending row with a final answer.
+               #t]))))
+       ;; One final nudge clears the pending footer even when no paths changed.
+       ;; The completed-pass cache prevents this repaint from starting a loop.
        (when repaint?
          (with-handlers ([exn:fail? void]) ((engine-file-catalog-nudge engine))))
        (loop!)]
@@ -1053,7 +1049,7 @@
    "noop"
    "No matching files yet"
    "Still searching the OS index and mapped drives — matching files appear here when found"
-   "File" "" "doc" "" "Searching"
+   "File" "" "doc" "find:pending" "Searching"
    "find file search pending"
    85))
 
@@ -1164,7 +1160,7 @@
                  (and background? (>= (string-length text) 2)
                       (memq status '(ok deferred))
                       (< (length (file-search-result-hits search)) (engine-max-results engine))
-                      (engine-schedule-file-platform! engine text (file-search-result-hits search))))
+                      (engine-schedule-file-platform! engine text)))
                (case (if (eq? status 'deferred)
                          (case pass
                            [(pending) 'deferred]
@@ -1182,6 +1178,9 @@
                     [(and background? (>= (length hits) (engine-max-results engine))
                           (andmap (lambda (hit) (string-ci=? text (car hit))) hits)
                           (windows-exact-results engine text 1)) => values]
+                    [(eq? pass 'pending)
+                     (cons (struct-copy result (file-open-result (car hits)) [hint "find:pending"])
+                           (map file-open-result (cdr hits)))]
                     [else (map file-open-result hits)])]
                  [(deferred)
                   ;; A catalog miss on Windows while the background pass
@@ -1936,7 +1935,20 @@
     (take ranked (min (max (engine-max-results engine)
                            (count (lambda (pr) (string=? (result-kind (cdr pr)) "File")) ranked))
                       (length ranked))))
-  (for/list ([r (in-list (map cdr top))])
+  ;; A single hint on the first file conveys scan progress without taking
+  ;; a result slot. WinUI consumes it before comparing the visible rows.
+  (define scan
+    (and (eq? (engine-file-search-os engine) 'windows)
+         (string-prefix? (string-downcase q) find-file-prefix)
+         (engine-file-catalog-status engine)))
+  (for/list ([item (in-list top)] [i (in-naturals)])
+    (define original (cdr item))
+    (define r
+      (if (and (zero? i) scan (string=? (result-kind original) "File")
+               (memq (file-catalog-status-state scan) '(starting scanning)))
+          (struct-copy result original
+                       [hint (format "find:indexing:~a" (file-catalog-status-indexed scan))])
+          original))
     (define meta (row-meta engine q r))
     (if (string=? meta "")
         (result->row r)

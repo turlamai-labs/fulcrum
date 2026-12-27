@@ -12,6 +12,16 @@ inline Display display(std::string_view value) {
   return Display::pointer;
 }
 
+inline bool file_query(std::wstring_view text) {
+  auto const first = text.find_first_not_of(L" \t");
+  if (first == text.npos) return false;
+  text.remove_prefix(first);
+  return text.size() > 5 && (text[0] == L'f' || text[0] == L'F') &&
+         (text[1] == L'i' || text[1] == L'I') && (text[2] == L'n' || text[2] == L'N') &&
+         (text[3] == L'd' || text[3] == L'D') && text[4] == L' ' &&
+         text.find_first_not_of(L" \t", 5) != text.npos;
+}
+
 // File titles are basenames. Refreshing an action must preserve its path.
 template<class Row>
 bool same_action(Row const& selected, Row const& candidate) {

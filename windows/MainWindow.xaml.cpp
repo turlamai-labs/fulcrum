@@ -2065,6 +2065,11 @@ void MainWindow::QueryBox_TextChanged(
     winrt::Windows::Foundation::IInspectable const&,
     Microsoft::UI::Xaml::Controls::TextChangedEventArgs const&) {
   ++navigation_epoch_;
+  // Paint before the debounce, backend round trip and first catalog read.
+  if (!actions_mode_) {
+    HintBar().Text(t(launcher::file_query(std::wstring(QueryBox().Text()))
+                       ? "fileSearching" : "navigationHint"));
+  }
   // Invalidate any previous response immediately, even during debounce.
   // Coalescing edits prevents overlapping PowerShell searches for prefixes.
   search_generation_.fetch_add(1);
@@ -2222,6 +2227,21 @@ winrt::fire_and_forget MainWindow::SearchAsync(std::wstring const& query) {
             expected, 0);
         // Only the newest query may paint; stale completions are dropped.
         if (generation == window->search_generation_.load()) {
+          auto hint = t("navigationHint");
+          for (auto& row : rows) {
+            if (row.kind != "File") continue;
+            constexpr std::string_view prefix{"find:indexing:"};
+            if (row.hint.compare(0, prefix.size(), prefix) == 0) {
+              hint = t_format("fileIndexing", {to_wide(row.hint.substr(prefix.size()))});
+            } else if (row.hint == "find:pending") {
+              hint = t("fileSearchingMore");
+            } else {
+              continue;
+            }
+            row.hint.clear();
+            break;
+          }
+          window->HintBar().Text(hint);
           window->ApplyResults(std::move(rows));
         }
       }
@@ -2234,6 +2254,7 @@ winrt::fire_and_forget MainWindow::SearchAsync(std::wstring const& query) {
         window->search_in_flight_generation_.compare_exchange_strong(
             expected, 0);
         if (generation != window->search_generation_.load()) return;
+        window->HintBar().Text(t("navigationHint"));
         window->SetStatusError(to_wide(message));
         if (!window->startup_presented_) {
           window->startup_presented_ = true;

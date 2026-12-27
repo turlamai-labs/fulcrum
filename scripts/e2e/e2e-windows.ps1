@@ -401,6 +401,26 @@ try {
     $screenCount = [System.Windows.Forms.Screen]::AllScreens.Count
     Write-Output "e2e: native blur, external Escape, same HWND resume and Escape ladder passed; screens=$screenCount"
 
+    # A cold lookup must paint progress while the catalog or OS is busy.
+    $footerBeforeFind = (Find-ById $window 'HintBar').Current.Name
+    $query.SetFocus()
+    [System.Windows.Forms.SendKeys]::SendWait('^a')
+    [System.Windows.Forms.SendKeys]::SendWait("find fcmissing$PID")
+    $findProgress = Wait-Until 'visible search progress in the footer' {
+        $footer = Find-ById $window 'HintBar'
+        if ($footer -and -not $footer.Current.IsOffscreen -and
+            $footer.Current.Name -match 'Searching|Indexing|正在搜索|正在建立索引') {
+            return $footer.Current.Name
+        }
+        return $null
+    } -TimeoutSeconds 10
+    [System.Windows.Forms.SendKeys]::SendWait('^a')
+    [System.Windows.Forms.SendKeys]::SendWait('12*12')
+    [void](Wait-Until 'leaving file search restores navigation hints' {
+        (Find-ById $window 'HintBar').Current.Name -eq $footerBeforeFind -and
+            (Find-ByNameFragment (Find-ById $window 'ResultsList') '144')
+    })
+
     # Packaged Windows regression: typing (not pasting) a real file-search
     # query must return a file row, not just unrelated fuzzy app rows. The
     # fixture is in Downloads, a documented search root, and is always
@@ -1226,6 +1246,7 @@ try {
         platform = 'windows'
         artifact = $executable.FullName
         vsCodeExistingWindow = $codeVerified
+        coldFindFooter = $findProgress
         exactFilenamePageTwo = 'peer-copy-64'
         multiVolumeFilenameMatches = [bool]$secondSourceDir
         warmFileRoot = $warmRoot

@@ -4,6 +4,9 @@
 
 int main() {
   using namespace launcher;
+  assert(file_query(L"  FiNd main.c"));
+  assert(!file_query(L"find   "));
+  assert(!file_query(L"finder"));
   struct Row { std::string_view id, title, arg; };
   Row selected{"file.open", "main.c", R"(D:\src\main.c)"};
   assert(!same_action(selected, Row{"file.open", "main.c", R"(C:\src\main.c)"}));
