@@ -8,7 +8,7 @@
 
 ## macOS 安装与首次启动
 
-1. 从[产品页](https://fulcrum.jrtx.site/)下载 **.dmg 安装包**（.zip 主要用于应用内更新；安装包经 `dl.jrtx.site` 中转，无法访问时回退到 [GitHub Releases](https://github.com/turlamai-labs/fulcrum/releases/latest)，发布说明也在那里）：M 系列 Mac 选 `arm64`，Intel Mac 选 `x64`。
+1. 从[产品页](https://fulcrum.jrtx.site/)下载 **.dmg 安装包**（.zip 主要用于应用内更新；安装包经 `dl.jrtx.site` 中转，无法访问时回退到 [GitHub Releases](https://github.com/turlamai-labs/fulcrum/releases/latest)，发布说明也在那里）：Apple 芯片的 Mac 选 `arm64`。
 2. 双击打开 DMG，在 Finder 窗口中将 **Fulcrum.app 拖到 Applications（应用程序）图标**上。如果提示覆盖旧版本，请先退出正在运行的 Fulcrum。等待拷贝完成后，推出 DMG。
 3. 从 **「应用程序」文件夹**启动 Fulcrum。即使搜索面板隐藏，它也会驻留菜单栏；可以使用 <kbd>⌥</kbd>+<kbd>Space</kbd> 或备用热键唤出。
 4. 需要粘贴到前台应用等功能时，macOS 可能请求辅助功能权限。按需在 **系统设置 → 隐私与安全性 → 辅助功能**授权，不必为了安装而预先打开所有权限。

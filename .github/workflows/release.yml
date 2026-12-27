@@ -114,12 +114,6 @@ jobs:
             platform: macos
             arch: arm64
             racket-arch: arm64
-          # Intel macs stay on the family matrix (taskly ships the same pair);
-          # macos-15-intel is the last Intel runner generation.
-          - os: macos-15-intel
-            platform: macos
-            arch: x64
-            racket-arch: x64
           - os: windows-latest
             platform: windows
             arch: x64
@@ -205,8 +199,8 @@ jobs:
       - name: Version preflight (VERSION == rivet.rktd == tag)
         run: bash scripts/check-release-version.sh "${{ github.ref_name }}"
         shell: bash
-      # Both macOS architectures consume the same validated 660x400 PNG.
-      # Do not install Homebrew rendering dependencies on Intel runners.
+      # The macOS package consumes the validated 660x400 PNG.
+      # Do not install Homebrew rendering dependencies on macOS runners.
       - name: Download validated Finder DMG artwork
         if: matrix.platform == 'macos'
         uses: actions/download-artifact@v4
@@ -768,10 +762,8 @@ jobs:
           assets="$(printf '%s\n' "$release_json" | jq -r '.assets[].name')"
           required=(
             "fulcrum-${version}-macos-arm64.dmg" \
-            "fulcrum-${version}-macos-x64.dmg" \
             "fulcrum-${version}-windows-x64.msi" \
             "fulcrum-${version}-macos-arm64.zip" \
-            "fulcrum-${version}-macos-x64.zip" \
             "fulcrum-${version}-windows-x64.zip" \
             "fulcrum-${version}-linux-arm64.zip" \
             "fulcrum-${version}-linux-x64.zip" \

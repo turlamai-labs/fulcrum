@@ -8,7 +8,7 @@ Press one key. Everything on your computer is within reach.
 
 ## Install and first launch on macOS
 
-1. Download the **.dmg installer**, not the portable **.zip** (the ZIP is primarily for the signed in-app update feed). Select `arm64` for Apple Silicon M-series Macs and `x64` for Intel Macs. Use the [product page](https://fulcrum.jrtx.site/), which serves installers through `dl.jrtx.site`; [GitHub Releases](https://github.com/turlamai-labs/fulcrum/releases/latest) is the fallback and carries the release notes.
+1. Download the **.dmg installer**, not the portable **.zip** (the ZIP is primarily for the signed in-app update feed). Select `arm64` for Apple silicon Macs. Use the [product page](https://fulcrum.jrtx.site/), which serves installers through `dl.jrtx.site`; [GitHub Releases](https://github.com/turlamai-labs/fulcrum/releases/latest) is the fallback and carries the release notes.
 2. Double-click the DMG, then **drag Fulcrum.app onto the Applications icon** in the Finder window. If prompted to replace an earlier copy, close that copy first. Wait for copying to finish and eject the DMG.
 3. Launch **Applications → Fulcrum**. It runs from the menu bar even when its search panel is hidden; summon it with <kbd>⌥</kbd>+<kbd>Space</kbd> or the fallback configured hotkey.
 4. If a feature needs Accessibility (for example paste into the previous app), macOS may ask you to enable Fulcrum in **System Settings → Privacy & Security → Accessibility**. Grant the permission only when you intend to use that feature.

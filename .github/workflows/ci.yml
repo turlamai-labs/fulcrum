@@ -141,7 +141,6 @@ jobs:
           mkdir -p release
           for artifact in \
             "fulcrum-${VERSION}-macos-arm64.zip" \
-            "fulcrum-${VERSION}-macos-x64.zip" \
             "fulcrum-${VERSION}-windows-x64.msi" \
             "fulcrum-${VERSION}-linux-x64.tar.gz" \
             "fulcrum-${VERSION}-linux-arm64.tar.gz" \
