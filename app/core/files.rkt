@@ -248,7 +248,9 @@
   (define cancel (and backend (claim-file-search! query)))
   (define cache-result
     (and index-path
-         (file-index-search/status index-path query file-search-candidate-limit)))
+         (file-index-search/status index-path query file-search-candidate-limit
+                                   #:fill-limit (if (eq? os 'windows)
+                                                    limit file-search-candidate-limit))))
   (define cached (if cache-result (file-index-query-hits cache-result) '()))
   (define cache-error?
     (and cache-result (eq? (file-index-query-status cache-result) 'error)))

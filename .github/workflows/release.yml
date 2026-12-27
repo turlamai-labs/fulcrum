@@ -114,12 +114,6 @@ jobs:
             platform: macos
             arch: arm64
             racket-arch: arm64
-          # Intel macs stay on the family matrix (taskly ships the same pair);
-          # macos-15-intel is the last Intel runner generation.
-          - os: macos-15-intel
-            platform: macos
-            arch: x64
-            racket-arch: x64
           - os: windows-latest
             platform: windows
             arch: x64
@@ -205,8 +199,8 @@ jobs:
       - name: Version preflight (VERSION == rivet.rktd == tag)
         run: bash scripts/check-release-version.sh "${{ github.ref_name }}"
         shell: bash
-      # Both macOS architectures consume the same validated 660x400 PNG.
-      # Do not install Homebrew rendering dependencies on Intel runners.
+      # The macOS package consumes the validated 660x400 PNG.
+      # Do not install Homebrew rendering dependencies on macOS runners.
       - name: Download validated Finder DMG artwork
         if: matrix.platform == 'macos'
         uses: actions/download-artifact@v4
@@ -416,6 +410,14 @@ jobs:
           rm -rf flatpak-build flatpak-repo \
             "fulcrum-${VERSION}-linux-${ARCH}.tar.gz" site.jrtx.fulcrum.gen.yml
           test -f "fulcrum-${VERSION}-linux-${ARCH}.flatpak"
+      - name: Verify the Windows candidate upgrades the signed-feed baseline
+        if: matrix.platform == 'windows'
+        shell: pwsh
+        run: |
+          $msi = @(Get-ChildItem -Path 'dist/fulcrum-*-windows-*.msi' -File)
+          if ($msi.Count -ne 1) { throw 'Expected exactly one candidate MSI' }
+          $version = (Get-Content -Raw VERSION).Trim()
+          ./scripts/acceptance/windows-msi-upgrade-smoke.ps1 -OldVersion '0.20.1' -NewVersion $version -CandidateMsi $msi[0].FullName -CheckEvents
       - name: Verify mounted Finder DMG installer
         if: matrix.platform == 'macos'
         shell: bash
@@ -768,10 +770,8 @@ jobs:
           assets="$(printf '%s\n' "$release_json" | jq -r '.assets[].name')"
           required=(
             "fulcrum-${version}-macos-arm64.dmg" \
-            "fulcrum-${version}-macos-x64.dmg" \
             "fulcrum-${version}-windows-x64.msi" \
             "fulcrum-${version}-macos-arm64.zip" \
-            "fulcrum-${version}-macos-x64.zip" \
             "fulcrum-${version}-windows-x64.zip" \
             "fulcrum-${version}-linux-arm64.zip" \
             "fulcrum-${version}-linux-x64.zip" \

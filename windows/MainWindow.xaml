@@ -157,6 +157,8 @@
             </Grid.ColumnDefinitions>
             <TextBlock
                 x:Name="HintBar"
+                AutomationProperties.AutomationId="HintBar"
+                AutomationProperties.LiveSetting="Polite"
                 TextWrapping="Wrap"
                 Grid.Column="0"
                 Foreground="{ThemeResource MuteBrush}"

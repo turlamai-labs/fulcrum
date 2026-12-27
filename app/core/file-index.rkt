@@ -509,7 +509,7 @@
                       (append (map cdr reps) (list (- (add1 size) (length front)) skip))))
              (append front (map row->hit rows))))))))
 
-(define (file-index-search/status path query [limit 8])
+(define (file-index-search/status path query [limit 8] #:fill-limit [fill-limit limit])
   (define q (fold (string-trim query)))
   (cond
     [(or (string=? q "") (<= limit 0))
@@ -568,7 +568,8 @@
           ;; the catalog already holds. One character stays prefix-only:
           ;; a %x% scan would match most of the disk for no useful gain.
           (define infix-rows
-            (if (and (< (length base-hits) limit)
+            ;; A visible page can be full long before the ranking pool is.
+            (if (and (< (length base-hits) (min limit fill-limit))
                      (>= (string-length q) 2))
                 (query-rows
                  connection

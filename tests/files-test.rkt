@@ -889,16 +889,16 @@
   (dynamic-wind
     void
     (lambda ()
-      (find-rows engine "find report")
+      (check-equal? (list-ref (car (engine-search engine "find report")) 6) "find:pending")
       (check-equal? (sync/timeout 5 done) 'pass)
       (let wait ([remaining 100])
         (when (and (positive? remaining) (unbox (engine-file-platform engine)))
           (sleep 0.02)
           (wait (sub1 remaining))))
       (check-false (unbox (engine-file-platform engine)))
-      (find-rows engine "find report")
+      (check-equal? (list-ref (car (engine-search engine "find report")) 6) "")
       (check-false (sync/timeout 1 done) "a repaint must reuse the completed pass")
-      (check-equal? nudges 0))
+      (check-equal? nudges 1))
     (lambda () (engine-stop! engine))))
 
 (test-case "the platform pass is debounced and latest-wins"
@@ -1079,6 +1079,19 @@
   (check-equal? (rank-file-hits "main.c" hits 1) (list c1))
   (check-equal? (rank-file-hits "main.c" hits 0) '())
   (check-equal? (rank-file-hits "main.c" hits 4) (list c1 d c2 backup)))
+
+(test-case "a full Windows page avoids the substring scan, a short page still uses it"
+  (define dir (make-temporary-file "fill-index-~a" 'directory))
+  (define db (build-path dir "files.db"))
+  (dynamic-wind void
+    (lambda ()
+      (check-true (file-index-upsert-hits! db '(("main.c" . "C:\\main.c")
+                                               ("other-main.c" . "D:\\other-main.c"))))
+      (define (hits n)
+        (map car (file-index-query-hits (file-index-search/status db "main" 256 #:fill-limit n))))
+      (check-equal? (hits 1) '("main.c"))
+      (check-equal? (hits 2) '("main.c" "other-main.c")))
+    (lambda () (delete-directory/files dir))))
 
 (test-case "Windows filename fragments fill the configured page across drives"
   (define dir (make-temporary-file "drive-fragment-~a" 'directory))

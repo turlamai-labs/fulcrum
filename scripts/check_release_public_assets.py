@@ -13,7 +13,6 @@ from pathlib import Path
 
 FIXED_SUFFIXES = (
     "macos-arm64.dmg", "macos-arm64.zip",
-    "macos-x64.dmg", "macos-x64.zip",
     "windows-x64.msi", "windows-x64.zip",
     "linux-arm64.zip", "linux-x64.zip",
     "linux-amd64.deb", "linux-arm64.deb",
@@ -97,7 +96,7 @@ def main() -> int:
     except (OSError, ValueError) as exc:
         print(f"release-assets: {exc}", file=sys.stderr)
         return 1
-    print(f"release-assets: verified 20 packages + 2 signed feed names: {manifest}")
+    print(f"release-assets: verified {len(FIXED_SUFFIXES) + len(RPM_ARCHES)} packages + {len(UPDATE_FEEDS)} signed feed names: {manifest}")
     return 0
 
 

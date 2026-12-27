@@ -8,7 +8,7 @@
 
 ## macOS 安装与首次启动
 
-1. 从[产品页](https://fulcrum.jrtx.site/)下载 **.dmg 安装包**（.zip 主要用于应用内更新；安装包经 `dl.jrtx.site` 中转，无法访问时回退到 [GitHub Releases](https://github.com/turlamai-labs/fulcrum/releases/latest)，发布说明也在那里）：M 系列 Mac 选 `arm64`，Intel Mac 选 `x64`。
+1. 从[产品页](https://fulcrum.jrtx.site/)下载 **.dmg 安装包**（.zip 主要用于应用内更新；安装包经 `dl.jrtx.site` 中转，无法访问时回退到 [GitHub Releases](https://github.com/turlamai-labs/fulcrum/releases/latest)，发布说明也在那里）：Apple 芯片的 Mac 选 `arm64`。
 2. 双击打开 DMG，在 Finder 窗口中将 **Fulcrum.app 拖到 Applications（应用程序）图标**上。如果提示覆盖旧版本，请先退出正在运行的 Fulcrum。等待拷贝完成后，推出 DMG。
 3. 从 **「应用程序」文件夹**启动 Fulcrum。即使搜索面板隐藏，它也会驻留菜单栏；可以使用 <kbd>⌥</kbd>+<kbd>Space</kbd> 或备用热键唤出。
 4. 需要粘贴到前台应用等功能时，macOS 可能请求辅助功能权限。按需在 **系统设置 → 隐私与安全性 → 辅助功能**授权，不必为了安装而预先打开所有权限。
@@ -178,7 +178,7 @@ wf trace brief
 
 ### 找文件
 
-在 Windows 上输入 `find main.c`，向下滚动即可查看首屏之后的同名文件。完全匹配超过 64 个时，选择列表底部的“下一批结果”，也可以输入 `find page:2 main.c`。选择“上一批结果”返回。部分文件名和高级筛选按启动器设置的条数显示结果。Windows 上有多个已索引的同名文件时，在条数允许的范围内，Fulcrum 会先从不同盘各显示一份。只输入部分文件名（如 `find mai`）也适用。要缩小范围，可以用 `find in:"D:\Work" literal:mai`。
+在 Windows 上，底部会提示搜索已开始。后台建立索引时会显示已扫描的文件数，补查系统索引时会提示正在搜索其他位置。已有结果可直接打开。输入 `find main.c`，向下滚动即可查看首屏之后的同名文件。完全匹配超过 64 个时，选择列表底部的“下一批结果”，也可以输入 `find page:2 main.c`。选择“上一批结果”返回。部分文件名和高级筛选按启动器设置的条数显示结果。Windows 上有多个已索引的同名文件时，在条数允许的范围内，Fulcrum 会先从不同盘各显示一份。只输入部分文件名（如 `find mai`）也适用。要缩小范围，可以用 `find in:"D:\Work" literal:mai`。
 
 可以用 `find glob:main*.c`、`find re:^main ext:c` 或 `find literal:main in:"/home/me/project"` 筛选已索引文件。文件名忽略大小写，单个表达式限 128 个字符。正则子集不支持分组和分支。部分结果表示已达到扫描或显示上限，可缩小目录范围或增加文件名前缀。此模式不查找文件夹。用一个绝对路径 `in:` 限定目录，可重复使用 `exclude:` 排除子目录，排除规则优先。路径包含空格时加双引号，按磁盘上的大小写输入可缩小扫描范围。例如 `find in:"D:\My Project" ext:c exclude:"D:\My Project\build"` 会跳过该构建目录。盘符路径和 UNC 共享路径均支持正反斜杠。
 

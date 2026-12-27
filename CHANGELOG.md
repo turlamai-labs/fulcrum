@@ -6,7 +6,11 @@ independently per platform packaging run.
 
 ## [Unreleased]
 
-- On Windows, scroll through exact filename matches and use Next matches for more than 64 copies. Opening a file respects the selected path when names repeat. Partial filenames and filters can show copies from different drives before repeats. Windows Search can fill remaining slots even when common folders already have matches.
+## [0.20.2] - 2026-12-27
+
+- Windows now shows file search progress while it indexes folders or checks other locations. A full first screen skips an unnecessary substring scan.
+- Scroll through exact filename matches such as `find main.c`. Use **Next matches** for more than 64 copies. Opening a file preserves the selected path when names repeat.
+- Partial filenames and filters show copies from different drives before repeats. Windows Search can fill remaining slots even when common folders already have matches.
 
 ## [0.20.1] - 2026-12-23
 
