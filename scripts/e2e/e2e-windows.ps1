@@ -208,6 +208,23 @@ $savedData = $env:FULCRUM_DATA_DIR
 $savedInstanceId = $env:FULCRUM_INSTANCE_ID
 $savedAcceptance = $env:FULCRUM_ACCEPTANCE
 try {
+    # Fixtures must predate the process and every search, including misses.
+    if (Test-Path -LiteralPath (Join-Path $data 'file-index.sqlite3')) { throw 'Expected an empty catalog' }
+    $coldRoots = @()
+    $coldParents = @('source\repos', 'Documents') | ForEach-Object { Join-Path $env:USERPROFILE $_ }
+    if ($env:GITHUB_ACTIONS -eq 'true') {
+        $coldDrive = [IO.DriveInfo]::GetDrives() | Where-Object {
+            $_.DriveType -eq 'Fixed' -and $_.IsReady -and
+            $_.Name -ne [IO.Path]::GetPathRoot($env:USERPROFILE)
+        } | Select-Object -First 1
+        if ($coldDrive) { $coldParents += $coldDrive.Name }
+    }
+    foreach ($parent in $coldParents) {
+        $fixture = Join-Path $parent ('fc-first-' + [guid]::NewGuid().ToString('N').Substring(0,8))
+        New-Item -ItemType Directory -Path $fixture -ErrorAction Stop | Out-Null
+        $coldRoots += $fixture
+        Set-Content -LiteralPath (Join-Path $fixture 'main.c') -Value 'int first;' -Encoding ascii
+    }
     $codeVerified = $false
     if ($env:GITHUB_ACTIONS -eq 'true' -and $env:RUNNER_ENVIRONMENT -eq 'github-hosted') {
         # A separate profile and a random new extension leave .txt/.md and
@@ -268,6 +285,38 @@ try {
         if ($status -and $status.Current.Name -match 'Ready') { return $true }
         return $false
     })
+    # One real query. Observe each expected directory in the same UIA list.
+    $query.SetFocus()
+    $coldClock = [Diagnostics.Stopwatch]::StartNew()
+    [System.Windows.Forms.SendKeys]::SendWait('find main.c')
+    $coldFeedback = $null
+    $coldFirst = $null
+    do {
+        $hint = Find-ById $window 'HintBar'
+        if ($null -eq $coldFeedback -and $hint -and -not $hint.Current.IsOffscreen -and
+            $hint.Current.Name -match 'Searching|Indexing|正在搜索|正在建立索引') {
+            $coldFeedback = $coldClock.ElapsedMilliseconds
+        }
+        $list = Find-ById $window 'ResultsList'
+        $count = 0
+        if ($list -and (Find-ByNameFragment $list 'main.c')) {
+            foreach ($dir in $coldRoots) {
+                if (Find-ByNameFragment $list (Split-Path $dir -Leaf)) { $count++ }
+            }
+        }
+        if ($count -gt 0 -and $null -eq $coldFirst) {
+            $coldFirst = $coldClock.ElapsedMilliseconds
+            if ($null -eq $coldFeedback) { $coldFeedback = $coldFirst }
+        }
+        if ($count -eq $coldRoots.Count) { break }
+        Start-Sleep -Milliseconds 30
+    } while ($coldClock.ElapsedMilliseconds -lt 10000)
+    $coldAll = $coldClock.ElapsedMilliseconds
+    Write-Output "e2e: cold find main.c feedback=$coldFeedback first=$coldFirst all=$coldAll ms fixtures=$count/$($coldRoots.Count)"
+    if ($count -ne $coldRoots.Count -or $coldFeedback -gt 750 -or $coldFirst -gt 2000 -or $coldAll -gt 10000) {
+        Save-AccessibilitySnapshot $window (Join-Path $output 'failure-accessibility.json')
+        throw "Cold search incomplete or slow ($count/$($coldRoots.Count), $coldFeedback/$coldFirst/$coldAll ms)"
+    }
     # Drive the query through the same keyboard path as a user. WinUI's
     # ValuePattern.SetValue can update the automation value without reliably
     # raising TextChanged when the packaged app has just finished startup.
@@ -1247,6 +1296,11 @@ try {
         artifact = $executable.FullName
         vsCodeExistingWindow = $codeVerified
         coldFindFooter = $findProgress
+        firstQuery = 'find main.c'
+        firstQueryFeedbackMs = $coldFeedback
+        firstQueryHitMs = $coldFirst
+        firstQueryCompleteMs = $coldAll
+        firstQueryExpectedPaths = $coldRoots.Count
         exactFilenamePageTwo = 'peer-copy-64'
         multiVolumeFilenameMatches = [bool]$secondSourceDir
         warmFileRoot = $warmRoot
@@ -1256,6 +1310,10 @@ try {
         assertions = @('no blank startup XAML frame','packaged WinUI window activated','QueryBox exposed through UI Automation','query crossed RVT1 into the embedded backend','native result list contains 144','typed find returns a real Downloads file row from the packaged Windows host','native file open and repeated activation bring the associated application to the foreground','window frame does not change height between calculator and file search','run-action emitted 144 to the native clipboard','tray About is a visible independent versioned window even while the launcher remains hidden','About can close and reopen without exiting the resident app','six native Settings destinations and visible Commands editor','independent update window centers on open and reopen, long errors scroll above visible actions, Close hides without quitting','native Start at login toggles HKCU Run and restores its prior value','login startup does not summon resident launcher','secondary exited without a phantom process','secondary summons primary','QuitApplication terminated primary normally','relaunch obtained same lease and painted the ready window','Restart Manager shutdown closes the hidden resident process normally')
     } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $output 'interaction-trace.json') -Encoding utf8
 } finally {
+    foreach ($fixture in $coldRoots) {
+        Remove-Item -LiteralPath (Join-Path $fixture 'main.c') -Force -ErrorAction SilentlyContinue
+        [void][IO.Directory]::Delete($fixture, $false)
+    }
     if ($editor -and -not $editor.HasExited) {
         [void]$editor.CloseMainWindow()
         [void]$editor.WaitForExit(10000)

@@ -21,7 +21,7 @@
          "file-search-segments.rkt"
          "search-normalize.rkt")
 
-(provide start-index-segments! stop-segments!
+(provide index-checkpoint! start-index-segments! stop-segments!
          file-index-count
          (struct-out file-index-query)
          file-index-page
@@ -638,3 +638,14 @@
          new-normalized name (fold name))
         (insert-pinyin-terms! connection insert-pinyin new-normalized name)))
      #t)))
+
+;; Checkpoints live in the catalog itself so recovery cannot orphan a
+;; cursor that would skip a required full inventory on a new database.
+(define (index-checkpoint! path root [next 'read])
+  (call-with-index path #f
+    (lambda (c)
+      (query-exec c "CREATE TABLE IF NOT EXISTS journal_cursors (root TEXT PRIMARY KEY, cursor TEXT NOT NULL)")
+      (cond
+        [(eq? next 'read) (query-maybe-value c "SELECT cursor FROM journal_cursors WHERE root=?" root)]
+        [next (query-exec c "INSERT OR REPLACE INTO journal_cursors VALUES(?,?)" root next) #t]
+        [else (query-exec c "DELETE FROM journal_cursors WHERE root=?" root) #t]))))

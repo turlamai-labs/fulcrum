@@ -13,7 +13,9 @@
          racket/list
          racket/path
          racket/string
-         "file-index.rkt")
+         "file-index.rkt"
+         "windows-volume.rkt"
+         "ntfs-catalog.rkt")
 
 (provide (struct-out file-catalog-status)
          (struct-out file-catalog-worker)
@@ -222,8 +224,20 @@
       [else '()]))
   (define volumes
     (data-volume-roots #:os os #:all-roots all-roots))
+  ;; Give project roots their own turns. The current profile also covers
+  ;; arbitrary project locations outside known folders, never sibling users.
+  (define profile
+    (if (and (eq? os 'windows) (env "USERPROFILE")
+             (member (drive-letter-of home-path) (map drive-letter-of volumes)))
+        (append
+         (for/list ([name '("source" "repos" "Projects" "Codes" "dev" "src")]
+                    #:do [(define p (build-path home-path name))]
+                    #:when (and (directory-exists? p) (not (link-exists? p))))
+           p)
+         (list home-path))
+        '()))
   (remove-duplicates
-   (append (priority-roots priority os volumes) base cloud volumes)
+   (append (priority-roots priority os volumes) base cloud profile volumes)
    (if (eq? os 'windows) string-ci=? string=?)
    #:key path->string))
 
@@ -247,7 +261,9 @@
 
 ;; A single worker writes all roots. Each cursor yields after a full batch
 ;; or a bounded number of directories, including empty/inaccessible trees.
-(define (scan-root! index-path root generation cancel batch-size list-directory committed!)
+(define (scan-root! index-path root generation cancel batch-size list-directory committed!
+                    native? ignore? reconcile! save!)
+  (define volume? (and native? (regexp-match? #rx"^[A-Za-z]:\\\\$" (path->string root))))
   (define batch '())
   (define batch-count 0)
   (define complete? #t)
@@ -262,42 +278,70 @@
       (set! batch '())
       (set! batch-count 0)
       (sleep 0)))
-  (let loop ([pending (list root)])
+  (define (add! child)
+    (define hit (path->hit child))
+    (when hit
+      (set! batch (cons hit batch))
+      (set! batch-count (add1 batch-count))
+      (when (>= batch-count batch-size)
+        (flush!)
+        (yield 'more))))
+  (define (read! directory)
+    (define fast (and native? (fast-directory directory)))
+    (define children (or fast (list-directory directory)))
+    (unless children (set! complete? #f))
+    (set! directories (add1 directories))
+    (define out
+      (for/fold ([dirs '()]) ([entry (in-list (or children '()))] #:break (cancelled? cancel))
+        (define child (if fast (cdr entry) entry))
+        (cond
+          [(if fast (car entry) (directory-exists? child))
+           (if (or (ignore? child) (and (not fast) (link-exists? child))) dirs (cons child dirs))]
+          [(or fast (and (file-exists? child) (not (link-exists? child)))) (add! child) dirs]
+          [else dirs])))
+    (when (or (= directories 1) (zero? (modulo directories (if native? 16 64))))
+      (flush!)
+      (yield 'more))
+    (reverse out))
+  (let/ec stop
+    (define (pause!)
+      (when (cancelled? cancel) (stop 'cancelled))
+      (yield 'more))
+    ;; Publish shallow results across drives before large subtree walks.
+    (define first (read! root))
+    (define rest
+      (if volume?
+          (append* (for/list ([dir first] #:break (cancelled? cancel)) (read! dir)))
+          first))
+    (flush!)
+    (when (cancelled? cancel) (stop 'cancelled))
+    (define native
+      (and volume?
+           (with-handlers ([exn:fail? (lambda (e)
+                                        (when (getenv "FULCRUM_INDEX_DEBUG")
+                                          (eprintf "NTFS fallback: ~a\n" (exn-message e)))
+                                        #f)])
+             (inventory-volume! index-path root ignore? add! reconcile! pause!))))
     (cond
-      [(cancelled? cancel) 'cancelled]
-      [(null? pending)
+      [native
        (flush!)
-       (if complete? 'complete 'partial)]
+       (save! (cdr native))
+       (car native)]
       [else
-       (define directory (car pending))
-       (define rest (cdr pending))
-       (define children (list-directory directory))
-       (define next
-         (if children
-             (for/fold ([stack rest]) ([child (in-list children)])
-               (cond
-                 [(cancelled? cancel) stack]
-                 [(and (directory-exists? child)
-                       (not (link-exists? child))
-                       (not (ignored-directory? child)))
-                  (cons child stack)]
-                 [(file-exists? child)
-                  (define hit (path->hit child))
-                  (when hit
-                    (set! batch (cons hit batch))
-                    (set! batch-count (add1 batch-count))
-                    (when (>= batch-count batch-size)
-                      (flush!)
-                      (yield 'more)))
-                  stack]
-                 [else stack]))
-             (begin (set! complete? #f) rest)))
-       (set! directories (add1 directories))
-       ;; Publish top-level files immediately, even on a nearly empty drive.
-       (when (or (= directories 1) (zero? (modulo directories 64)))
-         (flush!)
-         (yield 'more))
-       (loop next)])))
+       (let loop ([pending rest])
+         (cond
+           [(cancelled? cancel) 'cancelled]
+           [(null? pending) (flush!) (if complete? 'complete 'partial)]
+           [else (loop (append (read! (car pending)) (cdr pending)))]))])))
+
+(define (profile-noise? path)
+  (define home (getenv "USERPROFILE"))
+  (and home
+       (let ([parts (explode-path path)] [base (explode-path home)])
+         (and (> (length parts) (length base))
+              (for/and ([x parts] [y base]) (string-ci=? (path->string x) (path->string y)))
+              (let ([name (path->string (list-ref parts (length base)))])
+                (or (string-ci=? name "AppData") (string-prefix? name ".")))))))
 
 (define (start-file-catalog! index-path roots
                              #:batch-size [batch-size 1000]
@@ -313,6 +357,13 @@
                 #:when (existing-directory root))
        (simple-form-path root))
      string=? #:key path->string))
+  (define native? (and (eq? (system-type 'os) 'windows) (eq? list-directory safe-directory-list)))
+  (define (ignore? path)
+    (or (ignored-directory? path)
+        (and native?
+             (or (for/or ([other normalized-roots])
+                   (string-ci=? (path->string other) (path->string path)))
+                 (profile-noise? path)))))
   (define cancel (make-semaphore 0))
   ;; Throttle search-revision notifications on large directory trees; always
   ;; notify when scanning finishes. Callback failure must not abort indexing.
@@ -320,7 +371,7 @@
   (define (notify-progress! [force? #f])
     (define now (current-inexact-milliseconds))
     (when (or force? (not last-notified)
-              (>= (- now last-notified) 750))
+              (>= (- now last-notified) (if native? 200 750)))
       (set! last-notified now)
       (with-handlers ([exn:fail? (lambda (_) (void))])
         (on-progress))))
@@ -360,14 +411,21 @@
                   (random 1000)))
              (hash-set! root-generations (path->string root) generation)
              (generator ()
-               (case (scan-root! index-path root generation cancel batch-size
+               (define cursor #f)
+               (define (reconcile dir)
+                 (reconcile-directory-in-catalog!
+                  (file-catalog-worker (current-thread) cancel status root-generations index-path) dir))
+               (define outcome (scan-root! index-path root generation cancel batch-size
                                  (lambda (dir)
                                    (before-list dir)
                                    (list-directory dir))
-                                 committed!)
-                 [(complete)
-                  (unless (file-index-finish-scan! index-path (path->string root) generation)
-                    (error 'file-catalog "index reconciliation failed"))
+                                 committed! native? ignore? reconcile (lambda (value) (set! cursor value))))
+               (case outcome
+                 [(complete replay)
+                  (when (eq? outcome 'complete)
+                    (unless (file-index-finish-scan! index-path (path->string root) generation)
+                      (error 'file-catalog "index reconciliation failed")))
+                  (when cursor (index-checkpoint! index-path (path->string root) cursor))
                   (set! completed (add1 completed))
                   (publish!)]
                  [(partial) (set! partial? #t)])
@@ -458,6 +516,7 @@
           best)))
   (cond
     [(not root-str) #f]
+    [(and (eq? (system-type 'os) 'windows) (profile-noise? dir-path)) #f]
     ;; The walker never descends ignored trees (node_modules, the system
     ;; drive's Windows/Users roots, …), but a drive-root watcher still
     ;; reports changes inside them; reconciling those would index exactly

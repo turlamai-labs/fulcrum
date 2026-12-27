@@ -17,6 +17,7 @@
          racket/string
          net/uri-codec
          "file-index.rkt"
+         "windows-volume.rkt"
          "fuzzy.rkt"
          "path-normalize.rkt"
          "proc.rkt"
@@ -363,8 +364,9 @@
 (define (windows-fixed-volume-roots
          #:os [os (system-type 'os)]
          #:run [runner run-command/cancellable])
-  (case os
-    [(windows)
+  (cond
+    [(and (eq? os 'windows) (eq? runner run-command/cancellable) (fixed-drives)) => values]
+    [(eq? os 'windows)
      (with-handlers ([exn:fail? (lambda (_) '())])
        (define script
          (string-append
