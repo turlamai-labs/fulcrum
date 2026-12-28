@@ -2065,6 +2065,9 @@ void MainWindow::QueryBox_TextChanged(
     winrt::Windows::Foundation::IInspectable const&,
     Microsoft::UI::Xaml::Controls::TextChangedEventArgs const&) {
   ++navigation_epoch_;
+  if (is_acceptance_run()) {
+    ::RemovePropW(WindowHandle(), L"Fulcrum.Acceptance.FileReply");
+  }
   // Paint before the debounce, backend round trip and first catalog read.
   if (!actions_mode_) {
     HintBar().Text(t(launcher::file_query(std::wstring(QueryBox().Text()))
@@ -2245,6 +2248,11 @@ winrt::fire_and_forget MainWindow::SearchAsync(std::wstring const& query) {
           }
           window->HintBar().Text(hint);
           window->ApplyResults(std::move(rows));
+          if (is_acceptance_run() &&
+              launcher::file_query(std::wstring(window->QueryBox().Text()))) {
+            ::SetPropW(window->WindowHandle(), L"Fulcrum.Acceptance.FileReply",
+                       reinterpret_cast<HANDLE>(static_cast<INT_PTR>(1)));
+          }
         }
       }
     });

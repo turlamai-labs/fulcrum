@@ -13,6 +13,7 @@
          racket/string
          "file-index.rkt"
          "windows-volume.rkt"
+         "file-search-segments.rkt"
          "ntfs-catalog.rkt")
 
 (provide (struct-out file-catalog-status)
@@ -347,7 +348,7 @@
 ;; First publication is breadth-first across priority folders, projects,
 ;; known folders and drives. Bound both work and memory per root. The
 ;; ordinary scan revisits each directory and owns final reconciliation.
-(define (seed-roots! path roots generations cancel ignore?)
+(define (seed-roots! path roots generations cancel ignore? batch-size first!)
   (define deadline (+ (current-inexact-monotonic-milliseconds) 100))
   (define (expired?) (or (cancelled? cancel) (> (current-inexact-monotonic-milliseconds) deadline)))
   (define hits (make-hash))
@@ -370,17 +371,27 @@
                        (define next (append (cdr queue) dirs))]
                  #:when (and (pair? next) (< (length (hash-ref hits root)) 256)))
         (cons root next))))
+  (define remaining batch-size)
   (define groups
-    (for/list ([(root found) (in-hash hits)] #:when (pair? found))
+    (for/list ([root roots] #:break (zero? remaining)
+               #:do [(define found (hash-ref hits root '()))]
+               #:when (pair? found))
       (define key (path->string root))
-      (list key (hash-ref generations key) found)))
-  (and (pair? groups) (not (cancelled? cancel)) (file-index-seed-roots! path groups)))
+      (define count (min remaining (length found)))
+      (set! remaining (- remaining count))
+      (list key (hash-ref generations key) (take found count))))
+  (and (pair? groups) (not (cancelled? cancel))
+       (let ([commit! (lambda () (file-index-seed-roots! path groups))])
+         (if first!
+             (with-first-segment path (append-map caddr groups) first! commit!)
+             (commit!)))))
 
 (define (start-file-catalog! index-path roots
                              #:batch-size [batch-size 1000]
                              #:list-directory [list-directory safe-directory-list]
                              #:before-list [before-list void]
                              #:on-progress [on-progress void]
+                             #:on-first [on-first #f]
                              #:on-complete [on-complete void])
   (unless (and (exact-positive-integer? batch-size) (<= batch-size 10000))
     (raise-argument-error 'start-file-catalog! "integer from 1 to 10000" batch-size))
@@ -468,9 +479,9 @@
                  [(partial) (set! partial? #t)])
                'done)))
          (publish!)
-         (when (and native? (zero? (file-index-count index-path)))
+         (when (and native? (or (not (file-exists? index-path)) (zero? (file-index-count index-path))))
            (with-handlers ([exn:fail? void])
-             (when (seed-roots! index-path normalized-roots root-generations cancel ignore?)
+             (when (seed-roots! index-path normalized-roots root-generations cancel ignore? batch-size on-first)
                (notify-progress! #t))))
          (let rotate ([active cursors])
            (unless (or (null? active) (cancelled? cancel))

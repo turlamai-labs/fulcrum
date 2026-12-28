@@ -4,12 +4,38 @@
 ;; whose token is visible in their own read transaction.
 (require db racket/sequence racket/list racket/string
          "file-segment.rkt" "file-segment-storage.rkt")
-(provide start-segments! stop-segments! segment-lookup current-segment-observer)
+(provide with-first-segment first-segment-hits start-segments! stop-segments! segment-lookup current-segment-observer)
 
 (struct runtime (stop loaded thread) #:mutable)
 (define runtimes (make-hash))
 (define current-segment-observer (make-parameter void))
 (define capacity 16384)
+
+;; Only a brand-new database can use this short-lived first segment.
+;; Publish before the first write. Drop the snapshot even on write failure,
+;; and let the live catalog supply every subsequent query.
+(define bootstraps (make-hash))
+(define (with-first-segment path hits ready! commit!)
+  (define seg (build-file-segment (map cdr hits) #:windows? #t))
+  (define entry (cons seg (list->vector hits)))
+  (dynamic-wind
+    (lambda () (hash-set! bootstraps path entry))
+    (lambda () (ready!) (commit!))
+    (lambda ()
+      (when (eq? entry (hash-ref bootstraps path #f))
+        (hash-remove! bootstraps path)))))
+
+(define (first-segment-hits path q limit)
+  (define entry (hash-ref bootstraps path #f))
+  (and entry
+       (let* ([seg (car entry)] [hits (cdr entry)] [n (vector-length hits)]
+              [ids (remove-duplicates
+                    (append (file-segment-search-ids seg q #:limit n)
+                            (file-segment-search-pinyin-ids seg q #:limit n)))])
+         (define-values (exact other)
+           (partition (lambda (id) (string-ci=? q (car (vector-ref hits id)))) ids))
+         (for/list ([i (append exact other)] [_ (in-range limit)])
+           (vector-ref hits i)))))
 
 (define (install! c)
   (unless (member "segment" (query-list c "SELECT name FROM pragma_table_info('files')"))
@@ -87,13 +113,17 @@
            (hash-set! cache token seg))
          #t)))
 
-(define (start-segments! path connect)
+(define (start-segments! path connect ready-evt)
   (define rt (runtime (make-semaphore 0) (make-hash) #f))
   (hash-set! runtimes path rt)
   (set-runtime-thread! rt
     (thread
      (lambda ()
-       (let retry ()
+       ;; Avoid racing schema initialization and the very first catalog
+       ;; write. The foreground reader already has a searchable first page.
+       (sync ready-evt (semaphore-peek-evt (runtime-stop rt)))
+       (unless (stopped? rt)
+        (let retry ()
          (with-handlers ([exn:fail? (lambda (e)
                                       (when (getenv "FULCRUM_INDEX_DEBUG")
                                         (eprintf "Segment maintenance: ~a\n" (exn-message e))))])
@@ -107,7 +137,7 @@
                    (unless (sync/timeout (if built? 0.02 1) (semaphore-peek-evt (runtime-stop rt)))
                      (loop (add1 ticks))))))
              (lambda () (disconnect c))))
-         (unless (sync/timeout 2 (semaphore-peek-evt (runtime-stop rt))) (retry))))))
+         (unless (sync/timeout 2 (semaphore-peek-evt (runtime-stop rt))) (retry)))))))
   rt)
 
 (define (stop-segments! path rt)

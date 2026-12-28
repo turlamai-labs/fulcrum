@@ -186,8 +186,8 @@
 ;; processes sharing the same index path.
 (define initialize-lock (make-semaphore 1))
 
-(define (start-index-segments! path)
-  (start-segments! path (lambda () (call-with-semaphore initialize-lock (lambda () (connect path))))))
+(define (start-index-segments! path [ready-evt always-evt])
+  (start-segments! path (lambda () (call-with-semaphore initialize-lock (lambda () (connect path)))) ready-evt))
 
 (define (call-with-index path default proc [recovery? #t])
   (with-handlers
@@ -536,6 +536,8 @@
   (cond
     [(or (string=? q "") (<= limit 0))
      (file-index-query '() 'ok)]
+    [(first-segment-hits path q (min max-candidates limit))
+     => (lambda (hits) (file-index-query hits 'ok))]
     [else
      (define hits
        (call-with-query-index path

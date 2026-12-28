@@ -85,7 +85,7 @@
 
 (when (eq? (system-type 'os) 'windows)
   (test-case "Win32 directory enumeration and native NTFS changes when readable"
-    (define root (make-temporary-file "fc-volume-~a" 'directory))
+    (define root (make-temporary-file "fc-volume-~a" 'directory (find-system-path 'home-dir)))
     (define fixture (build-path root "真实-main.c"))
     (define drive (car (explode-path root)))
     (define (read-cursor)
@@ -100,24 +100,52 @@
         (check-not-false (member (cons #f fixture) (fast-directory root)))
         (cond
           [before
-           (define after (read-cursor))
-           (check-true (valid-checkpoint? after before))
            (check-true
             (call-with-volume (path->string drive)
               (lambda (handle)
                 (let/ec found
                   (volume-enumerate! handle (lambda (entry) (found (record? entry))) void)
                   #f))))
-           (define found? #f)
-           (call-with-volume (path->string drive)
-             (lambda (handle)
-               (volume-changes! handle before after
-                 (lambda (parts r)
-                   (when (equal? (record-name r) "真实-main.c")
-                     (set! found? (string-ci=? (path->string (apply build-path drive parts))
-                                               (path->string root)))))
-                 void #:include? (lambda (r) (equal? (record-name r) "真实-main.c")))))
-           (check-true found?)
+           ;; Compare file identities, including when the journal expands
+           ;; a short component of a Windows path to its long spelling.
+           (define discovered #f)
+           (define observed? #f)
+           (let wait ([remaining 30])
+             (define after (read-cursor))
+             (check-true (valid-checkpoint? after before))
+             (call-with-volume (path->string drive)
+               (lambda (handle)
+                 (volume-changes! handle before after
+                   (lambda (parts r)
+                     (set! discovered (build-path (apply build-path drive parts) (record-name r))))
+                   void #:include? (lambda (r)
+                                     (and (equal? (record-name r) "真实-main.c")
+                                          (begin (set! observed? #t) #t))))))
+             (when (and (not observed?) (positive? remaining))
+               (sleep 0.05)
+               (wait (sub1 remaining))))
+           (check-true observed? "expected a create record for the fixture")
+           (check-not-false discovered "the journal parent must resolve")
+           (check-equal? (file-or-directory-identity discovered) (file-or-directory-identity fixture))
            (displayln "Native NTFS MFT and journal replay verified")]
           [else (displayln "Volume access unavailable; native directory enumeration verified")]))
       (lambda () (delete-directory/files root)))))
+
+(test-case "the cold segment answers before SQLite opens and retires even after a failed write"
+  (define dir (make-temporary-file "fc-early-~a" 'directory))
+  (define db (build-path dir "empty.db"))
+  (define hits '(("prefix-main.c" . "C:\\a\\prefix-main.c")
+                 ("main.c" . "D:\\src\\main.c")
+                 ("报告.txt" . "C:\\docs\\报告.txt")))
+  (dynamic-wind void
+    (lambda ()
+      (check-exn #rx"write refused"
+        (lambda ()
+          (with-first-segment db hits
+            (lambda ()
+              (check-equal? (file-index-search db "main.c" 1) (list (cadr hits)))
+              (check-equal? (file-index-search db "baogao" 1) (list (caddr hits)))
+              (check-false (file-exists? db)))
+            (lambda () (error 'fixture "write refused")))))
+      (check-false (first-segment-hits db "main.c" 1)))
+    (lambda () (delete-directory/files dir))))

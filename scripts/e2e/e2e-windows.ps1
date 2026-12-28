@@ -288,9 +288,14 @@ try {
     # One real query. Observe each expected directory in the same UIA list.
     $query.SetFocus()
     $expectedPaths = @($coldRoots | ForEach-Object { Join-Path $_ 'main.c' })
+    # Keep the human typing interval separate. Start the response clock
+    # before sending the final character, never after observing a result.
+    $coldHandle = [IntPtr]::new([int64]$window.Current.NativeWindowHandle)
+    $coldTotal = [Diagnostics.Stopwatch]::StartNew()
+    [System.Windows.Forms.SendKeys]::SendWait('find main.')
+    $coldTyping = $coldTotal.ElapsedMilliseconds
     $coldClock = [Diagnostics.Stopwatch]::StartNew()
-    [System.Windows.Forms.SendKeys]::SendWait('find main.c')
-    $coldTyping = $coldClock.ElapsedMilliseconds
+    [System.Windows.Forms.SendKeys]::SendWait('c')
     $coldFeedback = $null
     $coldFirst = $null
     do {
@@ -301,7 +306,9 @@ try {
         }
         $list = Find-ById $window 'ResultsList'
         $count = 0
-        if ($list) {
+        $reply = [FulcrumNative]::GetPropW($coldHandle, 'Fulcrum.Acceptance.FileReply').ToInt64()
+        if ($list -and $reply -and
+            $query.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -eq 'find main.c') {
             foreach ($path in $expectedPaths) {
                 if (Find-ByName $list $path) { $count++ }
             }
@@ -314,7 +321,8 @@ try {
         Start-Sleep -Milliseconds 30
     } while ($coldClock.ElapsedMilliseconds -lt 10000)
     $coldAll = $coldClock.ElapsedMilliseconds
-    Write-Output "e2e: cold find main.c typing=$coldTyping feedback=$coldFeedback first=$coldFirst all=$coldAll ms fixtures=$count/$($coldRoots.Count)"
+    $coldElapsed = $coldTotal.ElapsedMilliseconds
+    Write-Output "e2e: cold find main.c total=$coldElapsed typing=$coldTyping feedback=$coldFeedback first=$coldFirst all=$coldAll ms fixtures=$count/$($coldRoots.Count)"
     if ($count -ne $coldRoots.Count -or $coldFeedback -gt 750 -or $coldFirst -gt 2000 -or $coldAll -gt 10000) {
         Save-AccessibilitySnapshot $window (Join-Path $output 'failure-accessibility.json')
         throw "Cold search incomplete or slow ($count/$($coldRoots.Count), $coldFeedback/$coldFirst/$coldAll ms)"
@@ -1299,6 +1307,7 @@ try {
         vsCodeExistingWindow = $codeVerified
         coldFindFooter = $findProgress
         firstQuery = 'find main.c'
+        firstQueryTotalMs = $coldElapsed
         firstQueryTypingMs = $coldTyping
         firstQueryFeedbackMs = $coldFeedback
         firstQueryHitMs = $coldFirst

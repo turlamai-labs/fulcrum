@@ -923,14 +923,22 @@
        (unless (engine-file-catalog-worker engine)
          (define monitor (and (eq? (engine-file-search-os engine) 'unix)
                               (make-linux-monitor)))
+         (define first-ready (make-semaphore 0))
+         (define cold? (not (file-exists? (engine-file-index-path engine))))
          (define worker
            (start-file-catalog! (engine-file-index-path engine)
                                 (engine-file-catalog-roots engine)
                                 #:before-list (lambda (dir) (monitor-add! monitor dir))
-                                #:on-progress (engine-file-catalog-nudge engine)))
+                                #:on-first (and cold? (engine-file-catalog-nudge engine))
+                                #:on-progress (lambda ()
+                                                (semaphore-post first-ready)
+                                                ((engine-file-catalog-nudge engine)))))
          (set-engine-file-catalog-worker! engine worker)
          (when (eq? (engine-file-search-os engine) 'windows)
-           (set-engine-segments! engine (start-index-segments! (engine-file-index-path engine))))
+           (set-engine-segments!
+            engine
+            (start-index-segments! (engine-file-index-path engine)
+                                   (if cold? (semaphore-peek-evt first-ready) always-evt))))
          ;; Windows uses its WinUI watcher. Linux arms during the walk,
          ;; and consumes queued events only after the scanner commits.
          (when monitor
