@@ -151,7 +151,9 @@ jobs:
         if: matrix.platform != 'linux'
         uses: Bogdanp/setup-racket@v1.15
         with:
-          version: '9.3'
+          # Match the 0.20.2 Windows runtime. An older SQLite DLL can be
+          # skipped by MSI costing and then removed with the previous product.
+          version: ${{ matrix.platform == 'windows' && '9.4' || '9.3' }}
           distribution: full
           # macOS packaging must be arch-native: without this the runner
           # builds under Rosetta and ships an x86_64 app (the PodLens

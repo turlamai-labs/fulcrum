@@ -57,6 +57,15 @@ function Require-InstalledVersion([string]$version) {
   Write-Host "PASS: installed Fulcrum $version with one MSI registration and executable"
 }
 
+function Get-InstalledSQLite {
+  $files = @(Get-ChildItem -LiteralPath (Join-Path $env:ProgramFiles 'Fulcrum') -Filter sqlite3.dll -File -Recurse)
+  if ($files.Count -ne 1) { throw "Expected one installed SQLite library, got $($files.Count)" }
+  $file = $files[0]
+  $hash = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash
+  Write-Host "Installed SQLite $($file.VersionInfo.FileVersion) SHA256 $hash"
+  return $hash
+}
+
 function Assert-InstalledColdLaunch([string]$label) {
   $exe = Join-Path $env:ProgramFiles "Fulcrum\\RivetHost.exe"
   $dataDir = Join-Path $root "user-data"
@@ -107,6 +116,9 @@ function Assert-InstalledColdLaunch([string]$label) {
     while ([DateTime]::UtcNow -lt $deadline) {
       $process.Refresh()
       if ($process.HasExited) {
+        foreach ($log in @($stdout, $stderr)) {
+          Get-Content -LiteralPath $log -Tail 30 -ErrorAction SilentlyContinue | ForEach-Object { Write-Host $_ }
+        }
         throw "Installed Fulcrum ($label) exited before presenting its launcher (exit $($process.ExitCode))"
       }
       try {
@@ -329,6 +341,7 @@ try {
     Invoke-Msi "i" $new "clean-install"
     $installed = $true
     Require-InstalledVersion $NewVersion
+    $cleanSQLite = Get-InstalledSQLite
     Assert-InstalledColdLaunch "clean-candidate"
     Invoke-Msi "x" $new "remove-clean-install"
     if (@(Get-FulcrumInstallation).Count) { throw "Clean install was not removed" }
@@ -339,6 +352,7 @@ try {
   Invoke-Msi "i" $old "install-old"
   $installed = $true
   Require-InstalledVersion $OldVersion
+  if ($CandidateMsi) { $oldSQLite = Get-InstalledSQLite }
   Assert-InstalledColdLaunch "old-install"
 
   # Corrupt the MSI database header but keep the previously installed product
@@ -354,6 +368,9 @@ try {
 
   Invoke-Msi "i" $new "upgrade-new"
   Require-InstalledVersion $NewVersion
+  if ($CandidateMsi -and (Get-InstalledSQLite) -ne $cleanSQLite) {
+    throw "Upgraded SQLite payload differs from the clean install"
+  }
   Assert-InstalledColdLaunch "upgraded-install"
   # The previous probe force-stopped its own process in finally.
   if ($CheckEvents) { Assert-InstalledColdLaunch "direct-relaunch" }
@@ -376,6 +393,7 @@ try {
     Invoke-Msi "x" $new "remove-upgraded"
     Invoke-Msi "i" $old "restore-baseline"
     Require-InstalledVersion $OldVersion
+    if ((Get-InstalledSQLite) -ne $oldSQLite) { throw "Rollback did not restore SQLite" }
     Assert-InstalledColdLaunch "old-install"
     Write-Host "PASS: restored and launched $OldVersion after uninstalling $NewVersion"
   }
