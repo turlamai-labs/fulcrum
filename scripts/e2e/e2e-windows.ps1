@@ -207,6 +207,7 @@ $process = $null
 $savedData = $env:FULCRUM_DATA_DIR
 $savedInstanceId = $env:FULCRUM_INSTANCE_ID
 $savedAcceptance = $env:FULCRUM_ACCEPTANCE
+$savedV3 = $env:FULCRUM_V3_EVIDENCE
 try {
     # Fixtures must predate the process and every search, including misses.
     if (Test-Path -LiteralPath (Join-Path $data 'file-index.sqlite3')) { throw 'Expected an empty catalog' }
@@ -265,6 +266,7 @@ try {
     $env:FULCRUM_DATA_DIR = $data
     $env:FULCRUM_INSTANCE_ID = "site.jrtx.fulcrum.acceptance.$PID"
     $env:FULCRUM_ACCEPTANCE = '1'
+    $env:FULCRUM_V3_EVIDENCE = '1'
     # Isolated persisted binding. Its only target will be our disposable form.
     Set-Content -LiteralPath (Join-Path $data 'command-bindings.json') -Encoding ascii -Value '[{"id":"win.left","hotkey":"ctrl+alt+f8"}]'
     Set-Clipboard -Value ''
@@ -1301,6 +1303,10 @@ try {
         throw "Restart Manager shutdown exited with code $($process.ExitCode)"
     }
 
+    if ((Get-Content -LiteralPath (Join-Path $data 'v3-hit') -Raw) -ne 'V3') {
+        throw 'No resident V3 candidate during WinUI acceptance'
+    }
+    Write-Output 'e2e: WinUI query returned a resident V3 candidate'
     [ordered]@{
         platform = 'windows'
         artifact = $executable.FullName
@@ -1337,6 +1343,7 @@ try {
     $env:FULCRUM_DATA_DIR = $savedData
     $env:FULCRUM_INSTANCE_ID = $savedInstanceId
     $env:FULCRUM_ACCEPTANCE = $savedAcceptance
+    $env:FULCRUM_V3_EVIDENCE = $savedV3
     if ($process -and -not $process.HasExited) {
         Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue
         $process.WaitForExit()

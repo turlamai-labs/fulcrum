@@ -32,6 +32,7 @@
          "core/engine.rkt"
          "core/files.rkt"
          "core/file-catalog.rkt"
+         (only-in "core/file-search-segments.rkt" current-segment-observer)
          "core/fuzzy.rkt"
          "core/gallery.rkt"
          (prefix-in lists: "core/lists.rkt")
@@ -1241,10 +1242,22 @@
   (when (apps-index-stale? (app-roots-fingerprint-cache))
     (rebuild-app-index!)))
 
+;; Write one bit of evidence only in the isolated native acceptance profile.
+;; No filenames, queries or user paths are included.
+(define v3-evidence
+  (and (equal? (getenv "FULCRUM_V3_EVIDENCE") "1")
+       (non-empty-string? (or (getenv "FULCRUM_DATA_DIR") ""))
+       (build-path (data-dir) "v3-hit")))
+(define (record-v3-hit! _count)
+  (when (and v3-evidence (not (file-exists? v3-evidence)))
+    (with-handlers ([exn:fail:filesystem? void])
+      (display-to-file "V3" v3-evidence #:exists 'error))))
+
 (define-rpc (search [query String] : (List (List String)))
   (define engine (engine!))
-  (if (windows-find? engine query)
-      (engine-search engine query)
+  (if (explicit-find? query)
+      (parameterize ([current-segment-observer (if v3-evidence record-v3-hit! void)])
+        (engine-search engine query))
       (begin
         (refresh-app-index-if-stale!)
         (rows-for engine query))))
@@ -2048,8 +2061,7 @@
                                   (settings-get manager key)))
                  #:hidden-apps-thunk hidden-app-names
                  #:file-index-path (file-index-path)
-                 ;; Windows data volumes ride the .NET DriveInfo
-                 ;; drive-type filter (fixed local volumes only, no WMI);
+                 ;; Windows contributes ready local fixed volumes;
                  ;; other platforms contribute none through this call.
                  #:file-catalog-roots
                  (default-file-catalog-roots
@@ -2075,12 +2087,11 @@
   (state-set! language (settings-get manager 'language))
   ;; Yield to the launcher's first request. An earlier find joins the same worker.
   (define warmup
-    (and (eq? (system-type 'os) 'windows)
-         (thread (lambda () (sleep 0.15) (engine-start-file-catalog! engine)))))
+    (thread (lambda () (sleep 0.15) (engine-start-file-catalog! engine))))
   (dynamic-wind
     void
     (lambda () (serve-fds in-fd out-fd))
     (lambda ()
-      (when warmup (thread-wait warmup))
+      (thread-wait warmup)
       (engine-stop! engine)
       (ai-session-close! ai-service))))

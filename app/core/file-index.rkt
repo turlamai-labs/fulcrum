@@ -4,7 +4,7 @@
 ;;
 ;; This storage slice implements the queries SQLite's ordinary B-tree can
 ;; answer predictably at million-file scale: exact name, exact stem, and
-;; filename prefix. Windows also queries resident substring and pinyin
+;; filename prefix. All desktop hosts also query resident substring and pinyin
 ;; postings, merging paths that have not yet been packed into a segment.
 ;; A missing or corrupt segment falls back to SQLite. Platform indexes are the
 ;; candidate source for scopes the catalog does not walk and for content
@@ -58,10 +58,6 @@
 (define (like-escape text)
   (regexp-replace* #px"[\\\\%_]" text
                    (lambda (match) (string-append "\\" match))))
-
-(define (portable-file-name path)
-  (define pieces (regexp-split #px"[/\\\\]+" path))
-  (if (null? pieces) path (last pieces)))
 
 (define (corrupt-database-error? exn)
   (regexp-match? #px"(?i:not a database|database disk image is malformed)"
@@ -186,8 +182,8 @@
 ;; processes sharing the same index path.
 (define initialize-lock (make-semaphore 1))
 
-(define (start-index-segments! path [ready-evt always-evt])
-  (start-segments! path (lambda () (call-with-semaphore initialize-lock (lambda () (connect path)))) ready-evt))
+(define (start-index-segments! path ready-evt #:windows? windows?)
+  (start-segments! path (lambda () (call-with-semaphore initialize-lock (lambda () (connect path)))) ready-evt #:windows? windows?))
 
 (define (call-with-index path default proc [recovery? #t])
   (with-handlers
@@ -356,8 +352,7 @@
      ;; matches the single-separator paths stored in the index.
      (define dir-string (path->string (simple-form-path dir)))
      (define prefix
-       (if (or (string-suffix? dir-string "\\")
-               (string-suffix? dir-string "/"))
+       (if (string-suffix? dir-string sep-string)
            dir-string
            (string-append dir-string sep-string)))
      (define prefix-len (string-length prefix))
@@ -398,7 +393,7 @@
             (path->string
              (simple-form-path
               (string-append prefix
-                             (car (regexp-split #px"[/\\\\]+" rest)))))))
+                             (car (string-split rest sep-string #:trim? #f)))))))
 
         ;; A child that is in neither the fresh listing's files nor its
         ;; directories has vanished: remove its exact row (vanished

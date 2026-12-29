@@ -182,11 +182,13 @@ wf trace brief
 
 可以用 `find glob:main*.c`、`find re:^main ext:c` 或 `find literal:main in:"/home/me/project"` 筛选已索引文件。文件名忽略大小写，单个表达式限 128 个字符。正则子集不支持分组和分支。部分结果表示已达到扫描或显示上限，可缩小目录范围或增加文件名前缀。此模式不查找文件夹。用一个绝对路径 `in:` 限定目录，可重复使用 `exclude:` 排除子目录，排除规则优先。路径包含空格时加双引号，按磁盘上的大小写输入可缩小扫描范围。例如 `find in:"D:\My Project" ext:c exclude:"D:\My Project\build"` 会跳过该构建目录。盘符路径和 UNC 共享路径均支持正反斜杠。
 
-Windows 版启动后会在后台建立索引。可以直接输入 `find main.c` 并保留查询，结果会自动补充。重启后会复用已有索引。扫描范围包括当前用户的主目录（含 `source\repos`）、优先目录、常用文件夹和已就绪的本地固定盘。自动扫描跳过系统目录、AppData、用户主目录下以点开头的目录、链接及 `.git`、`node_modules` 等依赖和缓存目录。结果不足一页时，还会通过 Windows Search 和限定范围的文件夹搜索补充。
+三平台启动时都会复用本机 V3 索引并在后台扫描。可以输入 `find main.c` 或文件名片段 `find ain.c`，保留查询，结果会自动补充。搜索“报告”也可以输入 `find baogao` 或 `find bg`。新收录的文件在写入下一个索引分段之前就能搜到。
+
+Windows 扫描范围包括当前用户的主目录（含 `source\repos`）、优先目录、常用文件夹和已就绪的本地固定盘。自动扫描跳过系统目录、AppData、用户主目录下以点开头的目录、链接及 `.git`、`node_modules` 等依赖和缓存目录。结果不足一页时，还会通过 Windows Search 和限定范围的文件夹搜索补充。
 
 权限和日志条件允许时，Fulcrum 会读取 NTFS 文件表，并在下次启动时根据变更日志更新索引。其他情况下会直接枚举文件夹，无需提权。没有读取权限的文件夹可能导致结果不全。索引只在本机保存文件名和路径，不读取文件内容。
 
-macOS 和 Linux 首次搜索时会在后台扫描桌面、文档、下载以及可用的 iCloud 或 XDG 对应目录。macOS 可从 Spotlight 补充结果，Linux 可从 `plocate` 或 `locate` 补充结果。建议 Linux 安装 `plocate` 以加快大范围搜索。
+macOS 和 Linux 扫描桌面、文档、下载以及可用的 iCloud 或 XDG 对应目录。运行期间，macOS 通过 FSEvents、Linux 通过 inotify 接收目录变化。若系统通知丢失，下次启动时会重新扫描校正。macOS 可从 Spotlight 补充结果，Linux 可从 `plocate` 或 `locate` 补充结果。建议 Linux 安装 `plocate` 以加快大范围搜索。
 
 在设置的“文件搜索”页填写优先索引目录，例如 `D:\Firmware;E:\Sources`。最多 8 个绝对路径，用英文分号分隔。重启后，这些目录和默认来源一起参与首轮扫描。Windows 仅接受已就绪的本地固定磁盘。不存在的目录、符号链接和排除的缓存目录会跳过。清空后重启即可恢复默认扫描顺序。路径会保存在设置中，启用设置同步时也可能同步。
 

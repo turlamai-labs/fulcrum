@@ -1,6 +1,6 @@
 #lang racket/base
 (require rackunit db racket/file racket/list
-         "../app/core/file-index.rkt" "../app/core/file-search-segments.rkt"
+         "../app/core/files.rkt" "../app/core/file-index.rkt" "../app/core/file-search-segments.rkt"
          "../app/core/engine.rkt" "../app/core/windows-volume.rkt"
          "../app/core/ntfs-catalog.rkt" "../app/core/fs-watch-parse.rkt")
 
@@ -23,7 +23,7 @@
     (define used? #f)
     (parameterize ([current-segment-observer (lambda (_) (set! used? #t))])
       (let loop ([left 150])
-        (names "iddle")
+        (names "ain.")
         (unless (or used? (zero? left)) (sleep 0.05) (loop (sub1 left)))))
     (check-true used?))
   (dynamic-wind void
@@ -149,3 +149,63 @@
             (lambda () (error 'fixture "write refused")))))
       (check-false (first-segment-hits db "main.c" 1)))
     (lambda () (delete-directory/files dir))))
+
+;; Force a missing system tool. Neither Spotlight nor locate can rescue
+;; a broken reader, and the observer fires only on a live segment hit.
+(for ([os '(macosx unix)])
+  (test-case (format "~a find uses V3, preserves POSIX identity and survives restart" os)
+    (define dir (make-temporary-file "fc-posix-~a" 'directory))
+    (define db (build-path dir "catalog.sqlite"))
+    (define root (build-path dir "root"))
+    (make-directory root)
+    (define eng #f)
+    (define (local-search q limit #:os [os 'unix] #:index-path [db #f] #:catalog-ready? [ready? #f]
+                          #:platform-stage? [platform? #t])
+      (file-search/status q limit #:os os #:index-path db #:catalog-ready? ready?
+                          #:platform-stage? platform? #:resolve (lambda (_) #f)))
+    (define (start!)
+      (set! eng (make-engine #:clipboard-store #f #:snippet-store #f #:plugin-manager #f
+                             #:file-search-os os #:file-index-path db
+                             #:file-platform-search local-search
+                             #:file-catalog-roots (list root)))
+      (engine-start-file-catalog! eng))
+    (define (hits text)
+      (for/list ([r (engine-search eng (string-append "find " text))]
+                 #:when (equal? (car r) "file.open"))
+        (cons (cadr r) (list-ref r 4))))
+    (define (resident text)
+      (define observed? #f)
+      (parameterize ([current-segment-observer (lambda (_) (set! observed? #t))])
+        (let loop ([left 150])
+          (define rows (hits text))
+          (cond [observed? rows]
+                [(zero? left) (fail-check (format "no V3 candidate for ~a" text))]
+                [else (sleep 0.05) (loop (sub1 left))]))))
+    (define (token)
+      (define c (sqlite3-connect #:database db #:mode 'read-only))
+      (dynamic-wind void
+        (lambda () (query-value c "SELECT token FROM search_segments WHERE substr(payload,1,8)=X'46554C4944583033'"))
+        (lambda () (disconnect c))))
+    (define win-looking '("left\\right.c" . "/src/left\\right.c"))
+    (define chinese '("报告.txt" . "/docs/报告.txt"))
+    (define both '(("main.c" . "/src/main.c") ("MAIN.C" . "/src/MAIN.C")))
+    (dynamic-wind void
+      (lambda ()
+        (check-true (file-index-upsert-hits! db (list* win-looking chinese both)))
+        (start!)
+        (check-equal? (resident "eft\\ri") (list win-looking))
+        (check-equal? (resident "baogao") (list chinese))
+        (check-equal? (resident "bg") (list chinese))
+        (check-equal? (sort (resident "AIN.") string<? #:key cdr)
+                      (sort both string<? #:key cdr))
+        (define first-token (token))
+        (engine-stop! eng)
+        (start!)
+        (check-equal? (resident "eft\\ri") (list win-looking))
+        (check-equal? (token) first-token)
+        (check-true (file-index-rename! db (cdr win-looking) "/src/later\\name.c"))
+        (check-equal? (hits "eft\\ri") '())
+        (check-equal? (hits "ter\\na") '(("later\\name.c" . "/src/later\\name.c")))
+        (check-true (file-index-remove-paths! db '("/src/later\\name.c")))
+        (check-equal? (hits "ter\\na") '()))
+      (lambda () (when eng (engine-stop! eng)) (delete-directory/files dir)))))

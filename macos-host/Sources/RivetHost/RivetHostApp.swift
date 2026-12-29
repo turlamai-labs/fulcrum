@@ -100,6 +100,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var settingsWindow: NSWindow?
     private var settingsModel: SettingsModel?
 
+    func applicationWillTerminate(_ notification: Notification) {
+        CatalogEvents.shared.stop()
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         // One instance owns the global hotkey; second launches exit here via
         // the first-party rivet lease instead of growing a second panel. The
@@ -249,8 +253,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 if let theme = try? await api.getTheme() {
                     Self.applyTheme(theme)
                 }
-                if let rows = try? await api.settingsList(),
-                   let language = rows.first(where: { $0.id == "language" }) {
+                let rows = (try? await api.settingsList()) ?? []
+                CatalogEvents.shared.start(settings: rows)
+                if let language = rows.first(where: { $0.id == "language" }) {
                     // settings-list puts the value in the title column.
                     self?.model?.setLanguage(language.title)
                     self?.rebuildLocalizedMenus()

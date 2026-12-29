@@ -12,6 +12,7 @@
          racket/path
          racket/string
          "file-index.rkt"
+         "path-normalize.rkt"
          "windows-volume.rkt"
          "file-search-segments.rkt"
          "ntfs-catalog.rkt")
@@ -73,7 +74,7 @@
 (define (ignored-directory? path
                             #:system-drive [system-drive (getenv "SystemDrive")])
   (define raw (if (string? path) path (path->string path)))
-  (define pieces (regexp-split #px"[/\\\\]+" raw))
+  (define pieces (path-parts raw))
   (define name (and (pair? pieces) (last pieces)))
   (and name
        (not (string=? name ""))
@@ -519,12 +520,13 @@
 ;; wrong generation), and the drive root "C:\" never matched the stripped
 ;; notification form "C:" — top-level drive files were always "outside".
 (define (catalog-root-contains? root-str dir-str)
+  (define windows? (windows-path-form? root-str))
   (cond
     [(string=? dir-str root-str) #t]
-    [(or (string-suffix? root-str "\\") (string-suffix? root-str "/"))
+    [(or (and windows? (string-suffix? root-str "\\")) (string-suffix? root-str "/"))
      (string-prefix? dir-str root-str)]
     [else
-     (or (string-prefix? dir-str (string-append root-str "\\"))
+     (or (and windows? (string-prefix? dir-str (string-append root-str "\\")))
          (string-prefix? dir-str (string-append root-str "/")))]))
 
 ;; Live-update reconcile (issue #99): after filesystem events touch
@@ -544,10 +546,11 @@
   ;; ("C:") is the drive root and keeps its separator so simple-form-path
   ;; cannot resolve it as a drive-relative path.
   (define raw (if (string? directory) directory (path->string directory)))
+  (define windows? (windows-path-form? raw))
   (define stripped
     (let strip ([s raw])
       (if (and (> (string-length s) 1)
-               (or (string-suffix? s "\\") (string-suffix? s "/")))
+               (or (and windows? (string-suffix? s "\\")) (string-suffix? s "/")))
           (strip (substring s 0 (sub1 (string-length s))))
           s)))
   (define dir-str
@@ -582,7 +585,7 @@
     ;; longer root key, and a user tree named "windows" below a data root
     ;; reconciles like any other directory.
     [(let loop ([parts (regexp-split
-                        #px"[/\\\\]+"
+                        (if windows? #px"[/\\\\]+" #px"/+")
                         (substring dir-str (string-length root-str)))]
                 [prefix root-str])
        (cond
@@ -590,10 +593,10 @@
          [(string=? (car parts) "") (loop (cdr parts) prefix)]
          [else
           (define child-str
-            (if (or (string-suffix? prefix "\\") (string-suffix? prefix "/"))
+            (if (or (and windows? (string-suffix? prefix "\\")) (string-suffix? prefix "/"))
                 (string-append prefix (car parts))
                 (string-append prefix
-                               (if (string-contains? prefix "\\") "\\" "/")
+                               (if windows? "\\" "/")
                                (car parts))))
           (or (ignored-directory? child-str)
               (and (eq? (system-type 'os) 'windows) (profile-noise? (string->path child-str)))

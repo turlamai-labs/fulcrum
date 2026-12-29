@@ -6,12 +6,12 @@
          "file-segment.rkt" "file-segment-storage.rkt")
 (provide with-first-segment first-segment-hits start-segments! stop-segments! segment-lookup current-segment-observer)
 
-(struct runtime (stop loaded thread) #:mutable)
+(struct runtime (stop loaded thread windows?) #:mutable)
 (define runtimes (make-hash))
 (define current-segment-observer (make-parameter void))
 (define capacity 16384)
 
-;; Only a brand-new database can use this short-lived first segment.
+;; Windows uses this preview only when seeding a brand-new database.
 ;; Publish before the first write. Drop the snapshot even on write failure,
 ;; and let the live catalog supply every subsequent query.
 (define bootstraps (make-hash))
@@ -93,7 +93,7 @@
         '()))
   (define n (length paths))
   (and (positive? n) (not (stopped? rt))
-       (let* ([seg (build-file-segment paths #:windows? #t)]
+       (let* ([seg (build-file-segment paths #:windows? (runtime-windows? rt))]
               [blob (file-segment->bytes seg)]
               [token (query-value c "SELECT hex(randomblob(16))")])
          ;; Build outside the write lock. Claim exactly the original paths;
@@ -113,8 +113,8 @@
            (hash-set! cache token seg))
          #t)))
 
-(define (start-segments! path connect ready-evt)
-  (define rt (runtime (make-semaphore 0) (make-hash) #f))
+(define (start-segments! path connect ready-evt #:windows? windows?)
+  (define rt (runtime (make-semaphore 0) (make-hash) #f windows?))
   (hash-set! runtimes path rt)
   (set-runtime-thread! rt
     (thread
@@ -174,5 +174,6 @@
              (take hits (min (length hits) limit)))
            (define literal (if (> (string-length q) 1) (collect #f) '()))
            (define pinyin (collect #t))
-           ((current-segment-observer) (length entries))
+           (when (or (pair? literal) (pair? pinyin))
+             ((current-segment-observer) (length entries)))
            (cons literal pinyin)))))

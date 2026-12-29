@@ -26,10 +26,10 @@ names and paths never enter Fulcrum sync or telemetry.
 ## Current slice (schema 5)
 
 `file-index.sqlite3` is a rebuildable local B-tree of file names and paths.
-Windows starts a single inventory worker shortly after backend launch. A
-first query racing startup joins that worker. It rotates through priority
+Each desktop backend starts a single inventory worker shortly after backend launch. A
+first query racing startup joins that worker. Windows rotates through priority
 roots, known folders, current-user project directories, the remainder of
-the profile and fixed drives. Other platforms start on first file search.
+the profile and fixed drives. macOS and Linux use the configured priority and known folders.
 It writes bounded batches and tags every row with a root and generation; only
 a successfully completed root scan prunes unseen paths, so cancellation or an
 I/O failure cannot turn a partial scan into mass deletion. Dependency/cache
@@ -49,9 +49,9 @@ the platform process times out or its tool is temporarily unavailable. The
 WinUI host sends directory changes over RVT1. The backend reconciles
 the directory and bumps the open query revision.
 
-### Production Windows segments
+### Production segments
 
-The Windows reader uses the V3 segment codec for substring and pinyin
+All three desktop hosts share the V3 reader for substring and pinyin
 postings. The existing database is upgraded in place. New paths start
 in a searchable delta. A background worker builds immutable segments of
 up to 16,384 paths, then commits the blob and membership together in
@@ -62,6 +62,12 @@ Deletion triggers count tombstones. The worker repacks segments at 25%
 dead records. Missing resident data or failed decoding falls back to
 the catalog during load or repair. The separate manifest/WAL store
 remains experimental.
+
+An explicit `find` query goes straight to the file provider. The shared
+ranker consumes the merged candidates. Only Windows catalogs treat a
+backslash as a separator. POSIX catalogs retain distinct path spellings.
+In isolated packaged acceptance, `v3-hit` records one successful lookup
+of a live segment candidate without recording the query or the result.
 
 Schema 4 adds a sparse pinyin term table for Chinese basenames. Tone-free full
 pinyin and initials are generated offline from a pinned MIT-licensed dataset;
@@ -167,26 +173,20 @@ No measured speed, memory or disk improvement is claimed until runs finish.
 
 ### macOS
 
-- Initial inventory: enumerate allowed roots progressively; do not block app
-  startup or require Full Disk Access for ordinary use.
-- Changes: consume FSEvents with persisted event IDs, mark roots dirty on
-  dropped/coalesced events, then reconcile only those roots.
-- Secondary source: use `NSMetadataQuery`/Spotlight for content, tags and
-  recovery candidates. Spotlight availability must not determine whether the
-  local filename index can answer.
-- Respect privacy/TCC exclusions and surface a scoped explanation rather than
-  repeatedly prompting for broader access.
+- The startup scan covers priority and known folders, including available
+  iCloud Desktop and Documents. Spotlight can supplement filename matches.
+- The Swift host sends directory-level FSEvents over the same RVT1
+  reconciliation API as Windows. Events are coalesced in memory. A fresh
+  scan at startup repairs missed changes. Event IDs are not persisted.
 
 ### Linux
 
-- Initial inventory: walk configured roots with `.gitignore`-style ignore
-  rules and filesystem-boundary controls. Import `plocate` candidates when
-  present to accelerate a cold start, but never require it.
-- Changes: use inotify for selected directory trees, detect queue overflow and
-  watch-limit exhaustion, then reconcile. Large/unwatchable roots use bounded
-  periodic scans; mounts and network shares are explicit scopes.
-- Secondary source: `plocate` is filename-only; Recoll can be an optional
-  content provider. Neither defines Fulcrum ranking or result semantics.
+- The startup scan includes priority folders and localized XDG directories.
+  The inotify monitor registers directories before listing them, drains
+  pending changes after the scan and rechecks watched directories on
+  overflow. Watch-limit exhaustion marks the catalog partial.
+- `locate` (including plocate) or a bounded `find` can provide additional
+  candidates. The local reader works without those tools.
 
 ## Open-source lessons and licensing boundary
 

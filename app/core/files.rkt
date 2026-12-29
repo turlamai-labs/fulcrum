@@ -120,12 +120,6 @@
   (or (string-contains? line "/")
       (string-contains? line "\\")))
 
-(define (portable-file-name path)
-  ;; Do not use the host OS path convention here: tests, remote output and
-  ;; file: URLs can carry Windows and POSIX paths on either platform.
-  (define pieces (regexp-split #px"[/\\\\]+" path))
-  (if (null? pieces) path (last pieces)))
-
 (define (clean-output-line line)
   ;; PowerShell writes CRLF.  Splitting only on newline otherwise leaves a
   ;; carriage return in the path, producing a result that cannot be opened.
@@ -169,7 +163,7 @@
 
 (define (normalized-path-components path)
   (filter (lambda (part) (not (string=? part "")))
-          (regexp-split #px"[/\\\\]+" (string-downcase path))))
+          (path-parts (string-downcase path))))
 
 (define (file-stem name)
   ;; Treat the final extension as metadata for ranking ("report" should put

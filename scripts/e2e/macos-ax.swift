@@ -171,6 +171,32 @@ do {
                                       : contains(window, fragment: "Settings")) ? true : nil
         }
     }
+    // Require a substring row, then change the directory without another edit.
+    guard let downloadsIndex = arguments.firstIndex(of: "--downloads"),
+          downloadsIndex + 1 < arguments.count else {
+        throw DriverError.failure("missing isolated Downloads fixture")
+    }
+    let downloads = URL(fileURLWithPath: arguments[downloadsIndex + 1], isDirectory: true)
+    let sentinel = "fulcrumcatalogprobe 雷达.txt"
+    let created = downloads.appendingPathComponent("fulcrumcatalogprobe-new.txt")
+    let renamed = downloads.appendingPathComponent("fulcrumcatalogprobe-renamed.txt")
+    try replaceText(query, with: "find catalogprobe", pid: pid)
+    _ = try waitFor("indexed substring") { contains(window, fragment: sentinel) ? true : nil }
+    try Data("fixture".utf8).write(to: created)
+    _ = try waitFor("live create", timeout: 15) {
+        contains(window, fragment: created.lastPathComponent) ? true : nil
+    }
+    try FileManager.default.moveItem(at: created, to: renamed)
+    _ = try waitFor("live rename", timeout: 15) {
+        contains(window, fragment: renamed.lastPathComponent) &&
+        !contains(window, fragment: created.lastPathComponent) ? true : nil
+    }
+    try FileManager.default.removeItem(at: renamed)
+    _ = try waitFor("live delete", timeout: 15) {
+        contains(window, fragment: sentinel) &&
+        !contains(window, fragment: renamed.lastPathComponent) &&
+        stringAttribute(query, kAXValueAttribute) == "find catalogprobe" ? true : nil
+    }
     try replaceText(query, with: "12*12", pid: pid)
     _ = try waitFor("calculator after favorites") { contains(window, fragment: "144") ? true : nil }
 
@@ -378,7 +404,7 @@ do {
         contains(settingsWindow, fragment: "Fulcrum checks signed releases automatically") ? true : nil
     }
     try writeJSON(snapshot(application), to: output.appendingPathComponent("settings-accessibility.json"))
-    try writeJSON(["platform": "macos", "actions": ["copy:clipboard-fixture", "set:FulcrumQuery=clip", "set:FulcrumQuery=12*12", "press:Return", "press:CommandComma", "assert:settings-start-at-login", "press:workflow-edit-and-reorder", "press:settings-sidebar-sync", "press:completed-update", "press:update-close", "reopen:update-close"], "assertions": ["packaged SwiftUI window activated", "FulcrumQuery exposed through Accessibility", "macOS clipboard preserved CJK in history and Command-V", "clip query listed clipboard history", "query crossed RVT1 into the embedded backend", "native result list contains 144", "run-action emitted 144 to the native clipboard", "all sixteen settings destinations and the search box are directly accessible", "global hotkey uses a recorder control", "OS-owned Start at login toggle available", "internal update feed is absent", "workflow edit and reorder persisted through native controls", "Sync & Updates opens without a toolbar overflow menu", "native update panel Close hides the actual AppKit window", "completed update panel can be reopened and closed again without a spinner"]], to: output.appendingPathComponent("interaction-trace.json"))
+    try writeJSON(["platform": "macos", "actions": ["find:catalogprobe", "live:create-rename-delete", "copy:clipboard-fixture", "set:FulcrumQuery=clip", "set:FulcrumQuery=12*12", "press:Return", "press:CommandComma", "assert:settings-start-at-login", "press:workflow-edit-and-reorder", "press:settings-sidebar-sync", "press:completed-update", "press:update-close", "reopen:update-close"], "assertions": ["localized substring and live file changes without retyping", "packaged SwiftUI window activated", "FulcrumQuery exposed through Accessibility", "macOS clipboard preserved CJK in history and Command-V", "clip query listed clipboard history", "query crossed RVT1 into the embedded backend", "native result list contains 144", "run-action emitted 144 to the native clipboard", "all sixteen settings destinations and the search box are directly accessible", "global hotkey uses a recorder control", "OS-owned Start at login toggle available", "internal update feed is absent", "workflow edit and reorder persisted through native controls", "Sync & Updates opens without a toolbar overflow menu", "native update panel Close hides the actual AppKit window", "completed update panel can be reopened and closed again without a spinner"]], to: output.appendingPathComponent("interaction-trace.json"))
     guard let running = NSRunningApplication(processIdentifier: pid), running.terminate() else { throw DriverError.failure("native application rejected termination") }
 } catch {
     if let application = diagnosticApplication, let output = diagnosticOutput { try? writeJSON(snapshot(application), to: output.appendingPathComponent("accessibility-failure.json")) }

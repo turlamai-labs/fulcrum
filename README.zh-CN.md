@@ -34,7 +34,7 @@
 - **Web 搜索 bang** —— `!g`、`!gh`、`!so`、`!w`、`!yt`、`!m`、`!d`、`!t`
 - **Quicklinks** —— 自带关键词的 URL 模板（`yt nature` 直达搜索），在启动器内一行创建
 - **窗口管理** —— 左/右半屏、最大化、近最大化、居中、还原，三平台各自原生实现
-- **文件搜索** —— `find <query>` 合并本地持久化文件名索引与平台索引：macOS 用 Spotlight，Windows 用 Windows Search，Linux 用 `plocate`/`locate`。Windows 启动后会在后台建立索引，搜索结果自动补充。
+- **文件搜索** —— macOS、Linux 和 Windows 的 `find <query>` 共用本地 V3 索引，支持文件名子串、全拼和拼音首字母搜索。启动后在后台更新索引，Spotlight、`plocate`/`locate` 和 Windows Search 可补充结果。
 - **BYOK AI（流式）** —— 自带 OpenAI / Anthropic / Ollama 密钥：`ai summarize`、`ai clean`、`ai translate <lang>`、`ai explain`、`ai chat <msg>`、`ai <question>`——答案在面板里流式生成，完成后自动进剪贴板；密钥只存本机、绝不参与同步
 - **系统命令** —— 锁屏、睡眠、重启
 - **插件** —— 任何能通过 stdio 说 JSON 的语言（[FPP1](docs/plugins.md)），附二十六个第一方插件，可在启动器内直接安装（查询 `gallery`）

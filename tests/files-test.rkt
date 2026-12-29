@@ -623,11 +623,7 @@
                     1))
     (lambda () (delete-directory/files dir))))
 
-(test-case "an explicit find query leads with file rows, fuzzy matches follow"
-  ;; App fuzzy matches score 100+ and otherwise bury the file surface
-  ;; below the fold: a `find` query names the file surface outright, so
-  ;; its rows lead regardless of score (#193 follow-up; the #116
-  ;; acceptance criterion is that the probe hit is the first row).
+(test-case "an explicit find query only dispatches to the file provider"
   (define engine (make-engine #:clipboard-store #f
                               #:snippet-store #f
                               #:plugin-manager #f))
@@ -647,12 +643,9 @@
                         (cons 0.4 "C:/fixtures/FinderSettings.lnk"))))))
   (define rows (engine-search engine "find settings"))
   (define kinds (map (lambda (r) (list-ref r 3)) rows))
-  (define first-file (index-of kinds "File"))
-  (define first-app (index-of kinds "Application"))
-  (check-not-false first-file "a find query must surface at least one file-area row")
-  (when (and first-file first-app)
-    (check-true (< first-file first-app)
-                "file rows must lead fuzzy app matches for explicit find queries")))
+  (check-not-false (member "File" kinds))
+  (check-false (member "Application" kinds))
+  (check-true (andmap (lambda (kind) (equal? kind "File")) kinds)))
 
 (test-case "engine provider: honest row without Spotlight, real rows with it"
   (define engine (make-engine #:clipboard-store #f
