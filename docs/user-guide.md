@@ -228,18 +228,13 @@ On Windows, the footer shows when file search starts, how many files the backgro
 
 For indexed files, try `find glob:main*.c`, `find re:^main ext:c` or `find literal:main in:"/home/me/project"`. Filters are case insensitive for filenames. Use one expression of up to 128 characters. The regex subset excludes groups and alternation. Partial results mean a scan or result limit was reached. Narrow the filename prefix or directory. Folders are not indexed by this mode. Use one absolute `in:` directory and repeat `exclude:` to omit subtrees. Exclusions take priority. Quote paths containing spaces and use the on-disk spelling for the narrowest scan. For example, `find in:"D:\My Project" ext:c exclude:"D:\My Project\build"` skips generated files in that build directory. Drive paths and UNC shares accept either slash style.
 
-`find invoice` searches file names using the platform index: Spotlight
-on macOS, Windows Search on Windows (with a bounded slow scan as fallback
-when the index is off), and `plocate`/`locate` on Linux. Results also seed
-Fulcrum's local persistent filename index. The first file query starts a
-background catalog of Desktop, Documents and Downloads; Windows OneDrive,
-macOS iCloud Drive and localized Linux XDG user folders are included when
-present. Dependency/cache trees such as `.git`, `node_modules` and `.cache`
-are skipped. The platform index answers while that catalog is still building.
-Later exact and prefix queries can therefore return common files even if the
-platform search times out or is temporarily unavailable. Install `plocate`
-on Linux for fast broad searches; with neither platform results nor a known
-local match, Fulcrum says so honestly.
+On all three desktop platforms, Fulcrum reuses the local V3 index at launch and scans in the background. Try `find main.c` or a substring such as `find ain.c`. For files named 报告, try `find baogao` or `find bg`. Leave the query open while results arrive. Newly discovered paths are searchable before the next segment is saved.
+
+On Windows, Fulcrum scans the current profile, including `source\repos`, priority folders, known folders and ready local fixed drives. The automatic scan skips system trees, AppData, top-level dot directories in the profile, links and dependency caches such as `.git` and `node_modules`. A short page can also receive matches from Windows Search and bounded folder searches.
+
+On NTFS, Fulcrum can read the file table and replay changes when the existing permissions and journal allow it. Otherwise it enumerates folders without requesting elevation. Inaccessible folders can leave results incomplete. The index stores names and paths locally. It does not read file contents.
+
+On macOS and Linux, Fulcrum scans Desktop, Documents, Downloads and available iCloud or XDG equivalents. FSEvents on macOS and inotify on Linux report changes while the app runs. If notifications are lost, the next startup scan reconciles the catalog. Spotlight on macOS and `plocate` or `locate` on Linux can contribute results. Install `plocate` for faster broad searches on Linux.
 
 In Settings → File Search, enter up to eight absolute priority folders separated by semicolons, for example `D:\Firmware;E:\Sources`. Restart Fulcrum. Each eligible folder joins the first scan round alongside the default sources. Windows accepts ready local fixed drives only. Missing paths, links and excluded caches are skipped. Clearing this field restores the default scan order after restart. The paths are saved in settings and may be included in settings sync.
 

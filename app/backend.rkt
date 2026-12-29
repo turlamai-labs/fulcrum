@@ -32,6 +32,7 @@
          "core/engine.rkt"
          "core/files.rkt"
          "core/file-catalog.rkt"
+         (only-in "core/file-search-segments.rkt" current-segment-observer)
          "core/fuzzy.rkt"
          "core/gallery.rkt"
          (prefix-in lists: "core/lists.rkt")
@@ -1241,9 +1242,25 @@
   (when (apps-index-stale? (app-roots-fingerprint-cache))
     (rebuild-app-index!)))
 
+;; Write one bit of evidence only in the isolated native acceptance profile.
+;; No filenames, queries or user paths are included.
+(define v3-evidence
+  (and (equal? (getenv "FULCRUM_V3_EVIDENCE") "1")
+       (non-empty-string? (or (getenv "FULCRUM_DATA_DIR") ""))
+       (build-path (data-dir) "v3-hit")))
+(define (record-v3-hit! _count)
+  (when (and v3-evidence (not (file-exists? v3-evidence)))
+    (with-handlers ([exn:fail:filesystem? void])
+      (display-to-file "V3" v3-evidence #:exists 'error))))
+
 (define-rpc (search [query String] : (List (List String)))
-  (refresh-app-index-if-stale!)
-  (rows-for (engine!) query))
+  (define engine (engine!))
+  (if (explicit-find? query)
+      (parameterize ([current-segment-observer (if v3-evidence record-v3-hit! void)])
+        (engine-search engine query))
+      (begin
+        (refresh-app-index-if-stale!)
+        (rows-for engine query))))
 
 ;; Secondary actions for one result row — the ⌘K panel's contents, in the
 ;; same 8-column row contract as search.
@@ -2044,8 +2061,7 @@
                                   (settings-get manager key)))
                  #:hidden-apps-thunk hidden-app-names
                  #:file-index-path (file-index-path)
-                 ;; Windows data volumes ride the .NET DriveInfo
-                 ;; drive-type filter (fixed local volumes only, no WMI);
+                 ;; Windows contributes ready local fixed volumes;
                  ;; other platforms contribute none through this call.
                  #:file-catalog-roots
                  (default-file-catalog-roots
@@ -2069,10 +2085,13 @@
   (state-set! theme (settings-get manager 'theme))
   (state-set! hotkey (settings-get manager 'hotkey))
   (state-set! language (settings-get manager 'language))
-  (void engine)
+  ;; Yield to the launcher's first request. An earlier find joins the same worker.
+  (define warmup
+    (thread (lambda () (sleep 0.15) (engine-start-file-catalog! engine))))
   (dynamic-wind
     void
     (lambda () (serve-fds in-fd out-fd))
     (lambda ()
+      (thread-wait warmup)
       (engine-stop! engine)
       (ai-session-close! ai-service))))

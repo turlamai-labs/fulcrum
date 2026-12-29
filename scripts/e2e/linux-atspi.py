@@ -158,8 +158,8 @@ def main():
     subprocess.run(["xdotool", "key", "--clearmodifiers", "ctrl+a"],
                    check=True, env=keyboard_env)
     subprocess.run(["xdotool", "type", "--clearmodifiers", "--delay", "35",
-                    "find fulcrumcatalogprobe"], check=True, env=keyboard_env)
-    wait_for("typed file query", lambda: text(query) == "find fulcrumcatalogprobe")
+                    "find catalogprobe"], check=True, env=keyboard_env)
+    wait_for("typed file query", lambda: text(query) == "find catalogprobe")
     wait_for("localized file result", lambda: contains(window, "fulcrumcatalogprobe 雷达.txt"))
     # Do not type again. Only a live catalog notification can refresh this
     # warm query. Keep a sentinel in every assertion to rule out a blank UI.
@@ -175,7 +175,7 @@ def main():
     renamed.unlink()
     wait_for("live delete", lambda: contains(window, sentinel) and
              not contains(window, renamed.name), timeout=12)
-    assert text(query) == "find fulcrumcatalogprobe"
+    assert text(query) == "find catalogprobe"
     # Open Settings through the real launcher command, using the same
     # Wayland seat that was already verified by the calculator test.
     subprocess.run(["xdotool", "key", "--clearmodifiers", "ctrl+a"], check=True, env=keyboard_env)

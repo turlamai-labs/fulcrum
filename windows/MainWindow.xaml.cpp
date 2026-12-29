@@ -1983,11 +1983,11 @@ void MainWindow::DismissDetailPanel() {
 }
 
 void MainWindow::RefreshForRevision() {
-  // Do not restart a running timer. Batches arrive every 750 ms and
-  // restarting a 1200 ms timer postponed all results until the scan ended.
+  // Never postpone an already scheduled repaint during a continuous scan.
   if (quitting_ || actions_mode_ || query_timer_.IsRunning() ||
       revision_timer_.IsRunning()) return;
-  revision_timer_.Interval(std::chrono::milliseconds{1200});
+  revision_timer_.Interval(std::chrono::milliseconds{
+      launcher::file_query(std::wstring(QueryBox().Text())) ? 100 : 1200});
   revision_timer_.Start();
 }
 
@@ -2065,6 +2065,9 @@ void MainWindow::QueryBox_TextChanged(
     winrt::Windows::Foundation::IInspectable const&,
     Microsoft::UI::Xaml::Controls::TextChangedEventArgs const&) {
   ++navigation_epoch_;
+  if (is_acceptance_run()) {
+    ::RemovePropW(WindowHandle(), L"Fulcrum.Acceptance.FileReply");
+  }
   // Paint before the debounce, backend round trip and first catalog read.
   if (!actions_mode_) {
     HintBar().Text(t(launcher::file_query(std::wstring(QueryBox().Text()))
@@ -2075,6 +2078,8 @@ void MainWindow::QueryBox_TextChanged(
   search_generation_.fetch_add(1);
   revision_timer_.Stop();
   query_timer_.Stop();
+  query_timer_.Interval(std::chrono::milliseconds{
+      launcher::file_query(std::wstring(QueryBox().Text())) ? 45 : 150});
   query_timer_.Start();
 }
 
@@ -2243,6 +2248,11 @@ winrt::fire_and_forget MainWindow::SearchAsync(std::wstring const& query) {
           }
           window->HintBar().Text(hint);
           window->ApplyResults(std::move(rows));
+          if (is_acceptance_run() &&
+              launcher::file_query(std::wstring(window->QueryBox().Text()))) {
+            ::SetPropW(window->WindowHandle(), L"Fulcrum.Acceptance.FileReply",
+                       reinterpret_cast<HANDLE>(static_cast<INT_PTR>(1)));
+          }
         }
       }
     });

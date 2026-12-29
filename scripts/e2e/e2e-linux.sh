@@ -12,7 +12,7 @@ export FULCRUM_INSTANCE_ID="site.jrtx.fulcrum.acceptance.$$"
 export XDG_RUNTIME_DIR="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/fulcrum-acceptance-runtime-$$"
 export WAYLAND_DISPLAY=wayland-fulcrum-acceptance
 export GDK_BACKEND=wayland GTK_A11Y=atspi NO_AT_BRIDGE=0 LANG=C.UTF-8
-export FULCRUM_ACCEPTANCE_HOTKEY=1
+export FULCRUM_ACCEPTANCE_HOTKEY=1 FULCRUM_V3_EVIDENCE=1
 export FULCRUM_ACCEPTANCE_EXECUTABLE="$executable"
 unset DISPLAY
 mkdir -p "$HOME/Downloads/项目" "$FULCRUM_DATA_DIR" "$XDG_RUNTIME_DIR"; chmod 700 "$XDG_RUNTIME_DIR"
@@ -63,5 +63,7 @@ for _ in $(seq 1 300); do gdbus call --session --dest org.a11y.Bus --object-path
 export AT_SPI_BUS_ADDRESS="$(gdbus call --session --dest org.a11y.Bus --object-path /org/a11y/bus --method org.a11y.Bus.GetAddress | sed -E "s/^\('([^']+)',\)$/\1/")"
 cd "$repo"; "$executable" >"$output/application.log" 2>&1 & app_pid=$!
 /usr/bin/python3 "$repo/scripts/e2e/linux-atspi.py" --output "$output"
+[[ "$(cat "$FULCRUM_DATA_DIR/v3-hit")" == V3 ]]
+echo "e2e: GTK4 query returned a resident V3 candidate"
 stop_bounded "$app_pid" || true; wait "$app_pid" 2>/dev/null || true; app_pid=""; trap - EXIT
 kill -TERM "$atspi_pid" "$weston_pid" "$xvfb_pid" 2>/dev/null || true; wait "$atspi_pid" "$weston_pid" "$xvfb_pid" 2>/dev/null || true
