@@ -125,6 +125,13 @@ do {
     }
     _ = try waitFor("calculator result 144 from embedded backend") { contains(window, fragment: "144") ? true : nil }
 
+    if arguments.contains("--baseline") {
+        guard let running = NSRunningApplication(processIdentifier: pid), running.terminate() else {
+            throw DriverError.failure("baseline rejected termination")
+        }
+        exit(0)
+    }
+
     func favoriteKey(_ code: CGKeyCode, flags: CGEventFlags = []) throws {
         for pressed in [true, false] {
             guard let event = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: pressed)

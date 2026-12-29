@@ -6,6 +6,20 @@ independently per platform packaging run.
 
 ## [Unreleased]
 
+## [0.21.0] - 2026-12-29
+
+### English
+
+- File search now uses Fulcrum's resident V3 index on Windows, macOS and Linux. Try `find main.c` right after launch. On Windows, results can appear while the first scan is still running.
+- On macOS and Linux, keep a search open to see new, renamed and deleted files in watched folders without retyping your query.
+- Results depend on accessible folders and indexing progress. Windows still shows exact filename matches in batches of up to 64. Partial matches are limited.
+
+### 简体中文
+
+- Windows、macOS 和 Linux 的文件搜索统一接入 Fulcrum 自研 V3 常驻索引。启动后即可输入 `find main.c`，Windows 首次扫描期间会陆续显示已找到的文件。
+- macOS 和 Linux 会跟踪受监视目录中的新建、改名和删除，保持搜索框打开即可看到变化，无需重新输入。
+- 搜索范围受目录访问权限和索引进度影响。Windows 同名文件仍按每批最多 64 条显示，部分文件名匹配仍有结果上限。
+
 ## [0.20.2] - 2026-12-27
 
 - Windows now shows file search progress while it indexes folders or checks other locations. A full first screen skips an unnecessary substring scan.

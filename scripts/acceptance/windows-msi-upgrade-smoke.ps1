@@ -60,6 +60,10 @@ function Require-InstalledVersion([string]$version) {
 function Assert-InstalledColdLaunch([string]$label) {
   $exe = Join-Path $env:ProgramFiles "Fulcrum\\RivetHost.exe"
   $dataDir = Join-Path $root "user-data"
+  $fixture = $null
+  if ($label -eq "clean-candidate") {
+    $dataDir = Join-Path $root "clean-user-data"
+  }
   New-Item -ItemType Directory -Path $dataDir -Force | Out-Null
   $savedData = $env:FULCRUM_DATA_DIR
   $savedInstance = $env:FULCRUM_INSTANCE_ID
@@ -70,6 +74,12 @@ function Assert-InstalledColdLaunch([string]$label) {
     # actual copy the MSI placed in Program Files.
     $env:FULCRUM_DATA_DIR = $dataDir
     $env:FULCRUM_INSTANCE_ID = "site.jrtx.fulcrum.installed-smoke.$PID"
+    if ($label -eq "clean-candidate") {
+      $folder = Join-Path $env:USERPROFILE ("source\repos\fc-msi-" + [guid]::NewGuid().ToString("N"))
+      $fixture = New-Item -ItemType Directory -Path $folder -ErrorAction Stop
+      $sample = Join-Path $fixture.FullName "main.c"
+      Set-Content -LiteralPath $sample -Value 'int first;' -Encoding ascii
+    }
     $stdout = Join-Path $root ("startup-" + $label + ".stdout.log")
     $stderr = Join-Path $root ("startup-" + $label + ".stderr.log")
     $process = Start-Process -FilePath $exe -PassThru `
@@ -172,6 +182,20 @@ function Assert-InstalledColdLaunch([string]$label) {
       # a broken backend event channel. Never type into another process.
       $query.SetFocus()
       if (-not $query.Current.HasKeyboardFocus) { throw "Query focus missing on $label" }
+      if ($label -eq "clean-candidate") {
+        [System.Windows.Forms.SendKeys]::SendWait('find main.c')
+        $match = [System.Windows.Automation.PropertyCondition]::new(
+          [System.Windows.Automation.AutomationElement]::NameProperty, $sample)
+        $deadline = [DateTime]::UtcNow.AddSeconds(20)
+        do {
+          $hit = $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $match)
+          if ($hit) { break }
+          Start-Sleep -Milliseconds 100
+        } while ([DateTime]::UtcNow -lt $deadline)
+        if (-not $hit) { throw 'Installed launcher did not find the exact main.c path' }
+        Write-Host "PASS: clean MSI found $sample without retyping"
+        return
+      }
       $expression = if ($label -eq "direct-relaunch") { "13*13" } else { "12*12" }
       $expected = if ($label -eq "direct-relaunch") { "169" } else { "144" }
       Set-Clipboard -Value "pending-$label"
@@ -226,6 +250,7 @@ function Assert-InstalledColdLaunch([string]$label) {
       }
       $process.Dispose()
     }
+    if ($fixture) { Remove-Item -LiteralPath $fixture.FullName -Recurse -Force }
   }
 }
 
@@ -237,6 +262,7 @@ function Get-OfficialMsi([string]$version) {
   Invoke-WebRequest -Uri "$base/$filename" -OutFile $destination -MaximumRedirection 5
   # Recent releases publish SHA256SUMS instead of individual sidecars.
   $pinned = @{
+    "0.20.2" = "0c4f76889eeff648165a8fa33c0f9997378dbef7d0818a6525816a53410e03e3"
     "0.20.1" = "eed8c238888ee4c9f7916932ef83cc55c70870a39e675103f6e160061f20ce59"
     "0.19.3" = "6fb782916fc962224d6064fb7e51f975b2b2ae2294c9e0d6308271f7470493f5"
     "0.19.5" = "4f625adcd16a7b46243bd99e21289c8e3a9af3393177483d52ab278c2e1ea4e8"
@@ -300,6 +326,12 @@ try {
     $new = (Get-Item -LiteralPath $CandidateMsi -ErrorAction Stop).FullName
     $before = (Get-FileHash -LiteralPath $new -Algorithm SHA256).Hash
     Write-Host "Testing candidate MSI SHA256 $before"
+    Invoke-Msi "i" $new "clean-install"
+    $installed = $true
+    Require-InstalledVersion $NewVersion
+    Assert-InstalledColdLaunch "clean-candidate"
+    Invoke-Msi "x" $new "remove-clean-install"
+    if (@(Get-FulcrumInstallation).Count) { throw "Clean install was not removed" }
   } else {
     $new = Get-OfficialMsi $NewVersion
   }
@@ -340,6 +372,13 @@ try {
     throw "Candidate MSI changed during verification"
   }
   Write-Host "PASS: older MSI downgrade rejected without damaging the newer installation"
+  if ($CandidateMsi) {
+    Invoke-Msi "x" $new "remove-upgraded"
+    Invoke-Msi "i" $old "restore-baseline"
+    Require-InstalledVersion $OldVersion
+    Assert-InstalledColdLaunch "old-install"
+    Write-Host "PASS: restored and launched $OldVersion after uninstalling $NewVersion"
+  }
 } finally {
   if ($installed) {
     $entries = @(Get-FulcrumInstallation)

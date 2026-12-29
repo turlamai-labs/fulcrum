@@ -3,7 +3,7 @@ set -euo pipefail
 
 repo="$(cd "$(dirname "$0")/../.." && pwd)"
 output="$repo/.rivet/acceptance/linux"
-executable="$(find "$repo/dist" -type f -name RivetHost -perm -u+x -print -quit)"
+executable="${1:-$(find "$repo/dist" -type f -name RivetHost -perm -u+x -print -quit)}"
 mkdir -p "$output"
 [[ -n "$executable" && -x "$executable" ]]
 export HOME="$output/home-$$"
@@ -13,7 +13,7 @@ export XDG_RUNTIME_DIR="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/fulcrum-acceptance-runti
 export WAYLAND_DISPLAY=wayland-fulcrum-acceptance
 export GDK_BACKEND=wayland GTK_A11Y=atspi NO_AT_BRIDGE=0 LANG=C.UTF-8
 export FULCRUM_ACCEPTANCE_HOTKEY=1 FULCRUM_V3_EVIDENCE=1
-export FULCRUM_ACCEPTANCE_EXECUTABLE="$executable"
+export FULCRUM_ACCEPTANCE_EXECUTABLE="${2:-$executable}"
 unset DISPLAY
 mkdir -p "$HOME/Downloads/项目" "$FULCRUM_DATA_DIR" "$XDG_RUNTIME_DIR"; chmod 700 "$XDG_RUNTIME_DIR"
 printf '%s\n' fixture > "$HOME/Downloads/项目/fulcrumcatalogprobe 雷达.txt"
