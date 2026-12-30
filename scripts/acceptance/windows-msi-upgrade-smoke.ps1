@@ -91,6 +91,11 @@ function Assert-InstalledColdLaunch([string]$label) {
     }
     $stdout = Join-Path $root ("startup-" + $label + ".stdout.log")
     $stderr = Join-Path $root ("startup-" + $label + ".stderr.log")
+    # Prime the clipboard before startup so the test does not publish
+    # a clipboard event between the focus check and the first key.
+    if ($CheckEvents -and $label -in @("upgraded-install", "direct-relaunch")) {
+      Set-Clipboard -Value "pending-$label"
+    }
     $process = Start-Process -FilePath $exe -PassThru `
       -RedirectStandardOutput $stdout `
       -RedirectStandardError $stderr
@@ -193,7 +198,19 @@ function Assert-InstalledColdLaunch([string]$label) {
       # Check the first post-upgrade process before any restart can hide
       # a broken backend event channel. Never type into another process.
       $query.SetFocus()
-      if (-not $query.Current.HasKeyboardFocus) { throw "Query focus missing on $label" }
+      $focusDeadline = [DateTime]::UtcNow.AddSeconds(5)
+      $stable = 0
+      do {
+        $focused = [System.Windows.Automation.AutomationElement]::FocusedElement
+        if ($query.Current.HasKeyboardFocus -and $focused -and $focused.Current.ProcessId -eq $process.Id) {
+          $stable++
+        } else {
+          $stable = 0
+        }
+        if ($stable -ge 3) { break }
+        Start-Sleep -Milliseconds 100
+      } while ([DateTime]::UtcNow -lt $focusDeadline)
+      if ($stable -lt 3) { throw "Installed query never acquired stable focus on $label" }
       if ($label -eq "clean-candidate") {
         [System.Windows.Forms.SendKeys]::SendWait('find main.c')
         $match = [System.Windows.Automation.PropertyCondition]::new(
@@ -210,8 +227,21 @@ function Assert-InstalledColdLaunch([string]$label) {
       }
       $expression = if ($label -eq "direct-relaunch") { "13*13" } else { "12*12" }
       $expected = if ($label -eq "direct-relaunch") { "169" } else { "144" }
-      Set-Clipboard -Value "pending-$label"
-      [System.Windows.Forms.SendKeys]::SendWait($expression)
+      # Keep the original process. Each edit must reach this launcher's
+      # query box before sending the next key, without a second attempt.
+      $valuePattern = $query.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
+      [System.Windows.Forms.SendKeys]::SendWait('^a')
+      $typed = ""
+      foreach ($character in $expression.ToCharArray()) {
+        if (!$query.Current.HasKeyboardFocus) { throw "Query lost focus during input on $label" }
+        $typed += $character
+        [System.Windows.Forms.SendKeys]::SendWait([string]$character)
+        $editDeadline = [DateTime]::UtcNow.AddSeconds(5)
+        while ($valuePattern.Current.Value -ne $typed -and [DateTime]::UtcNow -lt $editDeadline) {
+          Start-Sleep -Milliseconds 50
+        }
+        if ($valuePattern.Current.Value -ne $typed) { throw "Query did not receive edit $($typed.Length) on $label" }
+      }
       $resultCondition = [System.Windows.Automation.Condition]::TrueCondition
       $deadline = [DateTime]::UtcNow.AddSeconds(20)
       do {
@@ -220,9 +250,8 @@ function Assert-InstalledColdLaunch([string]$label) {
         if ($null -ne $result) { break }
         Start-Sleep -Milliseconds 150
       } while ([DateTime]::UtcNow -lt $deadline)
-      if ($null -eq $result -or -not $query.Current.HasKeyboardFocus) {
-        throw "Missing calculator result or lost focus on $label"
-      }
+      if ($null -eq $result) { throw "Missing native result $expected after verified input on $label" }
+      if (!$query.Current.HasKeyboardFocus) { throw "Query lost focus before Enter on $label" }
       [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
       $deadline = [DateTime]::UtcNow.AddSeconds(15)
       do {
