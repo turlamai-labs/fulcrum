@@ -12,6 +12,7 @@
 #include "WindowsInstance.h"
 
 #include <shellapi.h>
+#include <winrt/Microsoft.UI.Input.h>
 #include <filesystem>
 
 #include <cstdio>
@@ -1268,7 +1269,18 @@ void MainWindow::FinishNativeSetup() {
 
   // The ↵ chip follows the list selection.
   ResultsList().SelectionChanged(
-      [this](auto&&, auto&&) { UpdateEnterChips(); });
+      [this](auto&&, auto&&) { UpdateEnterChips(); UpdateFilePosition(); });
+  ResultsList().AddHandler(
+      winrt::Microsoft::UI::Xaml::UIElement::PointerWheelChangedEvent(),
+      winrt::Microsoft::UI::Xaml::Input::PointerEventHandler(
+          [this](auto const&, winrt::Microsoft::UI::Xaml::Input::PointerRoutedEventArgs const& e) {
+            if (!files_.active() || actions_mode_ || !files_.page.count) return;
+            auto const delta = e.GetCurrentPoint(ResultsList()).Properties().MouseWheelDelta();
+            if (delta) {
+              MoveSelection(delta > 0 ? -3 : 3);
+              e.Handled(true);
+            }
+          }), true);
   // The results list is one tab stop as a whole; while it owns keyboard
   // focus the selected row carries the 2px accent-text focus ring.
   ResultsList().GotFocus([this](auto&&, auto&&) {
@@ -1983,6 +1995,7 @@ void MainWindow::DismissDetailPanel() {
 }
 
 void MainWindow::RefreshForRevision() {
+  if (files_.active()) files_.dirty = true;
   // Never postpone an already scheduled repaint during a continuous scan.
   if (quitting_ || actions_mode_ || query_timer_.IsRunning() ||
       revision_timer_.IsRunning()) return;
@@ -2000,7 +2013,12 @@ void MainWindow::OnRevisionTimerTick(
     revision_timer_.Start();
     return;
   }
-  SearchAsync(std::wstring(QueryBox().Text()));
+  if (files_.active() && (files_.page.busy || files_.wanted != -2) && (!files_.dirty || files_.pinned)) {
+    SearchAsync(std::wstring(QueryBox().Text()), true);
+  } else if (!files_.pinned) {
+    files_.dirty = false;
+    SearchAsync(std::wstring(QueryBox().Text()));
+  }
 }
 
 void MainWindow::OnQueryTimerTick(
@@ -2068,6 +2086,8 @@ void MainWindow::QueryBox_TextChanged(
   if (is_acceptance_run()) {
     ::RemovePropW(WindowHandle(), L"Fulcrum.Acceptance.FileReply");
   }
+  files_ = {};
+  file_hint_.clear();
   // Paint before the debounce, backend round trip and first catalog read.
   if (!actions_mode_) {
     HintBar().Text(t(launcher::file_query(std::wstring(QueryBox().Text()))
@@ -2088,6 +2108,25 @@ void MainWindow::QueryBox_TextChanged(
 void MainWindow::Panel_PreviewKeyDown(
     winrt::Windows::Foundation::IInspectable const&,
     Microsoft::UI::Xaml::Input::KeyRoutedEventArgs const& args) {
+  if (!args.Handled() && files_.active() && !actions_mode_ && !IsImeComposing() &&
+      !(::GetAsyncKeyState(VK_CONTROL) & 0x8000) && !(::GetAsyncKeyState(VK_SHIFT) & 0x8000)) {
+    using Key = winrt::Windows::System::VirtualKey;
+    int delta = 0;
+    switch (args.Key()) {
+      case Key::PageDown: delta = 8; break;
+      case Key::PageUp: delta = -8; break;
+      case Key::Home: delta = fulcrum::files::Navigation::home; break;
+      case Key::End: delta = fulcrum::files::Navigation::end; break;
+      case Key::Down: delta = 1; break;
+      case Key::Up: delta = -1; break;
+      default: break;
+    }
+    if (delta) {
+      args.Handled(true);
+      MoveSelection(delta);
+      return;
+    }
+  }
   if (args.Key() != winrt::Windows::System::VirtualKey::Escape || args.Handled()) return;
   HWND hwnd = WindowHandle();
   auto const visible = winrt::Microsoft::UI::Xaml::Visibility::Visible;
@@ -2204,7 +2243,7 @@ void MainWindow::ResultsList_DoubleTapped(
   RunSelected();
 }
 
-winrt::fire_and_forget MainWindow::SearchAsync(std::wstring const& query) {
+winrt::fire_and_forget MainWindow::SearchAsync(std::wstring query, bool more) {
   if (api_ == nullptr) {
     co_return;
   }
@@ -2214,16 +2253,20 @@ winrt::fire_and_forget MainWindow::SearchAsync(std::wstring const& query) {
   auto const weak = get_weak();
   auto api = api_;
   auto const utf8_query = to_utf8(query);
+  auto const token = more ? files_.page.token : std::string{};
+  auto const target = more ? files_.position(ResultsList().SelectedIndex()) : 0;
+  files_.loading = true;
 
   try {
     co_await winrt::resume_background();
-    auto const raw_rows = api->search(utf8_query).get();
+    fulcrum::files::Page page;
+    auto const raw_rows = page.fetch(*api, utf8_query, token, target);
     std::vector<rivet_app::ResultRow> rows;
     rows.reserve(raw_rows.size());
     for (auto const& cells : raw_rows) {
       rows.push_back(rivet_app::ResultRow::from(cells));
     }
-    dispatcher.TryEnqueue([weak, rows = std::move(rows), generation]() mutable {
+    dispatcher.TryEnqueue([weak, rows = std::move(rows), generation, page, more]() mutable {
       if (auto window = weak.get()) {
         // This answer is no longer in flight even when a newer query
         // superseded it; only the matching generation clears the marker.
@@ -2232,6 +2275,18 @@ winrt::fire_and_forget MainWindow::SearchAsync(std::wstring const& query) {
             expected, 0);
         // Only the newest query may paint; stale completions are dropped.
         if (generation == window->search_generation_.load()) {
+          auto& nav = window->files_;
+          nav.loading = false;
+          if (window->actions_mode_) return;
+          if (!more && nav.pinned && nav.active()) {
+            nav.dirty = true;
+            window->SearchAsync(std::wstring(window->QueryBox().Text()), true);
+            return;
+          }
+          auto started = fulcrum::files::Clock::now();
+          if (more && nav.wanted == -2)
+            nav.wanted = nav.position(window->ResultsList().SelectedIndex());
+          nav.page = page;
           auto hint = t("navigationHint");
           for (auto& row : rows) {
             if (row.kind != "File") continue;
@@ -2246,8 +2301,22 @@ winrt::fire_and_forget MainWindow::SearchAsync(std::wstring const& query) {
             row.hint.clear();
             break;
           }
+          window->file_hint_ = hint;
           window->HintBar().Text(hint);
           window->ApplyResults(std::move(rows));
+          if (nav.active()) {
+            int next = nav.resolve(static_cast<int>(window->rows_.size()));
+            if (next >= 0) {
+              window->ResultsList().SelectedIndex(next);
+              window->ResultsList().ScrollIntoView(window->ResultsList().SelectedItem());
+            }
+            window->UpdateFilePosition();
+            if (nav.page.busy || nav.wanted != -2) {
+              window->revision_timer_.Interval(std::chrono::milliseconds{100});
+              window->revision_timer_.Start();
+            }
+            nav.page.report(started);
+          }
           if (is_acceptance_run() &&
               launcher::file_query(std::wstring(window->QueryBox().Text()))) {
             ::SetPropW(window->WindowHandle(), L"Fulcrum.Acceptance.FileReply",
@@ -2264,6 +2333,7 @@ winrt::fire_and_forget MainWindow::SearchAsync(std::wstring const& query) {
         window->search_in_flight_generation_.compare_exchange_strong(
             expected, 0);
         if (generation != window->search_generation_.load()) return;
+        window->files_.loading = false;
         window->HintBar().Text(t("navigationHint"));
         window->SetStatusError(to_wide(message));
         if (!window->startup_presented_) {
@@ -2493,12 +2563,36 @@ void MainWindow::UpdatePanelHeight() {
   // updates never resize the visible launcher.
 }
 
+void MainWindow::UpdateFilePosition() {
+  if (!files_.active() || actions_mode_) return;
+  auto label = files_.label(ResultsList().SelectedIndex());
+  if (!label.empty()) HintBar().Text(to_wide(label) + L"   " + file_hint_);
+}
+
 void MainWindow::MoveSelection(int delta) {
   auto const count = static_cast<int>(rows_.size());
   if (count == 0) {
     return;
   }
   auto const current = ResultsList().SelectedIndex();
+  if (files_.active() && !actions_mode_ && files_.page.count) {
+    auto start = fulcrum::files::Clock::now();
+    files_.move(current, delta);
+    int next = files_.resolve(count);
+    if (next >= 0) {
+      ResultsList().SelectedIndex(next);
+      ResultsList().ScrollIntoView(ResultsList().SelectedItem());
+    }
+    if (next >= 0) files_.page.report(start, "move");
+    if (delta == fulcrum::files::Navigation::home && files_.dirty) {
+      files_.dirty = false;
+      files_.wanted = 0;
+      SearchAsync(std::wstring(QueryBox().Text()));
+    } else if (!files_.loading && (next < 0 || files_.near_edge(next, count))) {
+      SearchAsync(std::wstring(QueryBox().Text()), true);
+    }
+    return;
+  }
   auto const next = std::clamp(current + delta, 0, count - 1);
   ResultsList().SelectedIndex(next);
   ResultsList().ScrollIntoView(ResultsList().SelectedItem());
@@ -2575,14 +2669,6 @@ void MainWindow::RunSelected() {
 }
 
 void MainWindow::RunCommand(rivet_app::ResultRow row, std::string query) {
-  if (row.id == "file.page") {
-    // The backend supplies the complete next query, including the filename.
-    auto const text = to_wide(row.arg);
-    QueryBox().Text(text);
-    QueryBox().SelectionStart(static_cast<int>(text.size()));
-    QueryBox().Focus(winrt::Microsoft::UI::Xaml::FocusState::Programmatic);
-    return;
-  }
   // Update-flow parity with macOS: all three update rows open the dedicated
   // update window (check first; download/install happen there). The launcher
   // never drives an update transfer from a row press.
@@ -2612,7 +2698,7 @@ void MainWindow::RunCommand(rivet_app::ResultRow row, std::string query) {
   std::thread([weak, api, dispatcher, row, query, epoch]() mutable {
     try {
       auto fresh_row = row;
-      if (!query.empty()) {
+      if (!query.empty() && row.id != "file.open") {
         auto const fresh_rows = api->search(query).get();
         for (auto const& cells : fresh_rows) {
           rivet_app::ResultRow const candidate = rivet_app::ResultRow::from(cells);
