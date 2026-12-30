@@ -60,13 +60,17 @@ struct WindowBatch {
     rows = std::move(wire);
   }
 
+  Span const* covering(int base, int size) const {
+    for (auto const& span : spans)
+      if (base >= span.begin && span.end-base >= size) return &span;
+    return nullptr;
+  }
+
   bool read(int base, int size, Rows& out) const {
-    for (auto const& span : spans) {
-      if (base >= span.begin && span.end-base >= size) {
-        auto first = rows.begin() + span.offset + (base-span.begin);
-        out.assign(first, first + size);
-        return true;
-      }
+    if (auto span = covering(base, size)) {
+      auto first = rows.begin() + span->offset + (base-span->begin);
+      out.assign(first, first + size);
+      return true;
     }
     return false;
   }
@@ -78,14 +82,35 @@ struct Page {
   bool busy{}, failed{};
   long long backend_us{}, rpc_us{};
 
-  std::shared_ptr<WindowBatch const> batch;
+  // Only two immutable batches survive, even across long key repeats.
+  std::shared_ptr<WindowBatch const> batch, neighbor;
+  void accept_neighbor(Page const& next) {
+    if (!next.busy && !next.failed && next.token == token && next.count == count && next.batch)
+      neighbor = next.batch;
+  }
+
+  int lookahead(int index, int delta) const {
+    if (!batch || busy || failed || index < 0 || !delta || count <= 64) return -1;
+    auto span = batch->covering(base, 64);
+    if (!span) return -1;
+    int boundary = delta > 0 ? span->end : span->begin;
+    if (boundary == 0 || boundary == count) return -1;
+    if (neighbor && neighbor->covering(boundary - 32, 64)) return -1;
+    // Keep enough runway for repeated Page Down, including a cold RPC.
+    if (delta > 0) return boundary - (base + index) <= 192 ? boundary : -1;
+    return base + index - boundary <= 192 ? (std::max)(0, boundary - 64) : -1;
+  }
   bool cached{};
 
   bool reuse(std::string const& cursor, int position, Rows& out) {
     if (!batch || busy || failed || token.empty() || token != cursor) return false;
     int center = position < 0 ? count : position;
     int next = (std::max)(0, (std::min)(count-64, center-32));
-    if (!batch->read(next, (std::min)(64, count), out)) return false;
+    int size = (std::min)(64, count);
+    if (!batch->read(next, size, out)) {
+      if (!neighbor || !neighbor->read(next, size, out)) return false;
+      batch.swap(neighbor);
+    }
     base = next;
     backend_us = rpc_us = 0;
     cached = true;

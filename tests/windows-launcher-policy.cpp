@@ -26,6 +26,23 @@ static void test_file_windows() {
   }
   for (int i : {97, 300, 415, 609, 9903}) assert(!page.reuse("cursor", i, rows));
   assert(!page.reuse("other", 0, rows));
+  assert(page.reuse("cursor", 416, rows));
+  assert(page.lookahead(32, -8) == 320);
+  assert(page.lookahead(32, 8) == -1);
+  assert(page.reuse("cursor", 608, rows));
+  assert(page.lookahead(32, 8) == 640);
+  Page next = page;
+  Rows upcoming{{"file.window", "cursor", "608", "10000", "done", "1", "544", "800"}};
+  for (int i = 544; i < 800; ++i) upcoming.push_back({std::to_string(i)});
+  next.batch = std::make_shared<WindowBatch>(upcoming, next.count);
+  next.token = "stale";
+  page.accept_neighbor(next);
+  assert(!page.reuse("cursor", 640, rows));
+  next.token = "cursor";
+  page.accept_neighbor(next);
+  assert(page.lookahead(32, 8) == -1);
+  assert(page.reuse("cursor", 640, rows) && rows.front()[0] == "608");
+  assert(page.reuse("cursor", 416, rows) && rows.front()[0] == "384");
   page.busy = true;
   assert(!page.reuse("cursor", 0, rows));
   wire.pop_back();
