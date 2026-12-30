@@ -2042,7 +2042,7 @@ void MainWindow::OnRevisionTimerTick(
     revision_timer_.Start();
     return;
   }
-  if (files_.active() && (files_.page.busy || files_.wanted != -2) && (!files_.dirty || files_.pinned)) {
+  if (files_.active() && (files_.page.busy || files_.wanted != -2)) {
     SearchAsync(std::wstring(QueryBox().Text()), true);
   } else if (!files_.pinned) {
     files_.dirty = false;
@@ -2282,7 +2282,7 @@ winrt::fire_and_forget MainWindow::SearchAsync(std::wstring query, bool more) {
   auto const weak = get_weak();
   auto api = api_;
   auto const utf8_query = to_utf8(query);
-  auto const token = more ? files_.page.token : std::string{};
+  auto const token = more ? files_.page.token : files_.staged;
   auto const target = more ? files_.position(ResultsList().SelectedIndex()) : 0;
   files_.loading = true;
 
@@ -2309,6 +2309,12 @@ winrt::fire_and_forget MainWindow::SearchAsync(std::wstring query, bool more) {
           if (!more && nav.pinned && nav.active()) {
             nav.dirty = true;
             window->SearchAsync(std::wstring(window->QueryBox().Text()), true);
+            return;
+          }
+          if (!more && nav.stage_refresh(page)) {
+            nav.loading = false;
+            window->revision_timer_.Interval(std::chrono::milliseconds{100});
+            window->revision_timer_.Start();
             return;
           }
           auto started = fulcrum::files::Clock::now();
@@ -2340,8 +2346,8 @@ winrt::fire_and_forget MainWindow::SearchAsync(std::wstring query, bool more) {
               window->ResultsList().ScrollIntoView(window->ResultsList().SelectedItem());
             }
             window->UpdateFilePosition();
-            if (nav.page.busy || nav.wanted != -2) {
-              window->revision_timer_.Interval(std::chrono::milliseconds{100});
+            if (nav.page.busy || nav.wanted != -2 || (!nav.pinned && nav.dirty)) {
+              window->revision_timer_.Interval(std::chrono::milliseconds{nav.page.busy || nav.wanted != -2 ? 100 : 350});
               window->revision_timer_.Start();
             }
             nav.page.report(started);
@@ -2642,11 +2648,13 @@ void MainWindow::MoveSelection(int delta) {
       ResultsList().ScrollIntoView(ResultsList().SelectedItem());
     }
     if (next >= 0) files_.page.report(start, "move");
-    if (delta == fulcrum::files::Navigation::home && files_.dirty) {
-      files_.dirty = false;
-      files_.wanted = 0;
-      SearchAsync(std::wstring(QueryBox().Text()));
-    } else if (!files_.loading && (next < 0 || files_.near_edge(next, count))) {
+    // Home navigates the current snapshot immediately. Only refresh
+    // once the user has paused at the top.
+    if (!files_.pinned && files_.dirty) {
+      revision_timer_.Interval(std::chrono::milliseconds{350});
+      revision_timer_.Start();
+    }
+    if (!files_.loading && (next < 0 || files_.near_edge(next, count))) {
       SearchAsync(std::wstring(QueryBox().Text()), true);
     }
     return;
