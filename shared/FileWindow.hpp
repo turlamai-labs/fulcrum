@@ -80,6 +80,17 @@ struct Page {
 struct Navigation {
   static constexpr int home = -1000000000, end = 1000000000;
   Page page;
+  // Keep a replacement cursor separate from the list the user is
+  // navigating. Publish deletions once the replacement is complete.
+  std::string staged;
+  bool stage_refresh(Page const& next) {
+    if (next.busy && next.count < page.count) {
+      staged = next.token;
+      return true;
+    }
+    staged.clear();
+    return false;
+  }
   int wanted{-2}; // -2 follows selection, -1 follows the growing tail.
   bool pinned{}, loading{}, dirty{};
   bool active() const { return !page.token.empty(); }
@@ -88,6 +99,10 @@ struct Navigation {
     return wanted >= 0 ? wanted : page.base + (std::max)(0, selected);
   }
   void move(int selected, int delta) {
+    if (!staged.empty()) {
+      dirty = true;
+      staged.clear();
+    }
     pinned = delta != home;
     auto current = position(selected);
     if (current < 0) current = (std::max)(0, page.count-1);

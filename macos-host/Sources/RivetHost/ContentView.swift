@@ -951,8 +951,8 @@ final class LauncherModel: ObservableObject {
     /// on-screen rows for the current query, debounced.
     func refreshForRevision() {
         if Self.isFind(query) {
-            if filePinned || showingActions { fileDirty = true; return }
-            loadFiles(query, fresh: true, delay: 100_000_000)
+            fileDirty = true
+            scheduleFileRefresh()
             return
         }
         searchTask?.cancel()
@@ -987,6 +987,8 @@ final class LauncherModel: ObservableObject {
     // A cursor represents one ordered snapshot. Keep the input editable and
     // the displayed path stable when an overlapping window arrives.
     private var fileCursor = ""
+    private var stagedCursor = ""
+    private var refreshTask: Task<Void, Never>?
     private var fileCount = 0
     private var fileBusy = false
     private var filePinned = false
@@ -1024,13 +1026,27 @@ final class LauncherModel: ObservableObject {
         if steps != 0 { moveSelection(steps) }
     }
 
+    private func scheduleFileRefresh() {
+        guard refreshTask == nil, !filePinned, !showingActions else { return }
+        refreshTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            guard !Task.isCancelled, let self else { return }
+            self.refreshTask = nil
+            guard !self.filePinned, !self.showingActions, Self.isFind(self.query) else { return }
+            if self.fileLoading || self.fileBusy {
+                self.scheduleFileRefresh()
+                return
+            }
+            if self.stagedCursor.isEmpty { self.fileDirty = false }
+            self.loadFiles(self.query, fresh: true)
+        }
+    }
+
     func jumpFile(tail: Bool) {
         filePinned = tail
         fileTarget = tail ? -1 : 0
-        if !tail && fileDirty {
-            fileDirty = false
-            loadFiles(query, fresh: true)
-        } else { advanceFiles() }
+        advanceFiles()
+        if !tail && fileDirty { scheduleFileRefresh() }
     }
 
     @discardableResult
@@ -1045,6 +1061,10 @@ final class LauncherModel: ObservableObject {
 
     private func advanceFiles() {
         let started = ProcessInfo.processInfo.systemUptime
+        if !stagedCursor.isEmpty {
+            stagedCursor = ""
+            fileDirty = true
+        }
         let local = resolveTarget()
         if local { measure("move", started) }
         let index = fileIndex
@@ -1065,7 +1085,7 @@ final class LauncherModel: ObservableObject {
             do {
                 if delay > 0 { try await Task.sleep(nanoseconds: delay) }
                 guard let self, !Task.isCancelled, text == self.query, !self.showingActions else { return }
-                let cursor = fresh ? "" : self.fileCursor
+                let cursor = fresh ? self.stagedCursor : self.fileCursor
                 let target = self.fileTarget ?? (self.fileBase + self.fileIndex)
                 let started = ProcessInfo.processInfo.systemUptime
                 let wire = try await api.generated.file_window(query: text, token: cursor,
@@ -1081,6 +1101,14 @@ final class LauncherModel: ObservableObject {
                 let paint = ProcessInfo.processInfo.systemUptime
                 guard let h = wire.first, h.count == 6, h[0] == "file.window",
                       let base = Int(h[2]), let count = Int(h[3]) else { return }
+                if fresh {
+                    if h[4] == "busy" && count < self.fileCount {
+                        self.stagedCursor = h[1]
+                        self.scheduleFileRefresh()
+                        return
+                    }
+                    self.stagedCursor = ""
+                }
                 let kept = restore ?? self.selection
                 if !fresh && restore == nil && self.fileTarget == nil && self.fileCount > 0 {
                     self.fileTarget = self.fileBase + self.fileIndex
@@ -1327,6 +1355,10 @@ final class LauncherModel: ObservableObject {
 
     private func searchChanged(_ text: String, restore: String? = nil) {
         guard let api, ready else { return }
+        refreshTask?.cancel()
+        refreshTask = nil
+        stagedCursor = ""
+        fileBusy = false
         fileCursor = ""
         fileCount = 0
         fileTotal = ""
