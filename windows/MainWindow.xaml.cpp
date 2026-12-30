@@ -1302,7 +1302,10 @@ void MainWindow::FinishNativeSetup() {
       int const index = owner->ResultsList().SelectedIndex();
       int const first = std::clamp(static_cast<int>(top / unit), 0, count - 1);
       int const last = std::clamp(static_cast<int>(bottom / unit) - 1, first, count - 1);
-      if (index < first || index > last) {
+      // Extent is an estimate. Do not turn a partly visible item or
+      // a pending keyboard ScrollIntoView into another user gesture.
+      if (index >= 0 && (index + 1 < first || index > last + 1) &&
+          fulcrum::files::Clock::now() >= owner->file_scroll_after_) {
         owner->MoveSelection((first + last) / 2 - index);
       }
     });
@@ -2332,6 +2335,7 @@ winrt::fire_and_forget MainWindow::SearchAsync(std::wstring query, bool more) {
           if (nav.active()) {
             int next = nav.resolve(static_cast<int>(window->rows_.size()));
             if (next >= 0) {
+              window->file_scroll_after_ = started + std::chrono::milliseconds{80};
               window->ResultsList().SelectedIndex(next);
               window->ResultsList().ScrollIntoView(window->ResultsList().SelectedItem());
             }
@@ -2507,7 +2511,7 @@ void MainWindow::ApplyResults(std::vector<rivet_app::ResultRow> rows,
       }
     }
     ResultsList().SelectedIndex(preserved >= 0 ? preserved : 0);
-    if (preserved > 0) {
+    if (preserved > 0 && (!files_.active() || files_.wanted == -2)) {
       ResultsList().ScrollIntoView(ResultsList().SelectedItem());
     }
   } else {
@@ -2630,6 +2634,7 @@ void MainWindow::MoveSelection(int delta) {
   auto const current = ResultsList().SelectedIndex();
   if (files_.active() && !actions_mode_ && files_.page.count) {
     auto start = fulcrum::files::Clock::now();
+    file_scroll_after_ = start + std::chrono::milliseconds{80};
     files_.move(current, delta);
     int next = files_.resolve(count);
     if (next >= 0) {
@@ -2680,6 +2685,8 @@ void MainWindow::ShowActionsForSelection() {
           ++window->search_generation_;
           window->query_timer_.Stop();
           window->revision_timer_.Stop();
+          window->files_.loading = false;
+          window->files_.wanted = -2;
           window->ApplyActions(std::move(actions), row);
           if (window->rows_.empty()) {
             window->SetStatusError(t("noSecondaryActions"));
@@ -2709,6 +2716,9 @@ void MainWindow::CloseActions() {
   ActionsModebar().Visibility(
       winrt::Microsoft::UI::Xaml::Visibility::Collapsed);
   HintBar().Text(t("navigationHint"));
+  UpdateFilePosition();
+  if (files_.active() && files_.page.busy)
+    SearchAsync(std::wstring(QueryBox().Text()), true);
   QueryBox().Focus(winrt::Microsoft::UI::Xaml::FocusState::Programmatic);
 }
 
