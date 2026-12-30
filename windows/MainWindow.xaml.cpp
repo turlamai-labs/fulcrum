@@ -12,7 +12,6 @@
 #include "WindowsInstance.h"
 
 #include <shellapi.h>
-#include <winrt/Microsoft.UI.Input.h>
 #include <filesystem>
 
 #include <cstdio>
@@ -411,7 +410,18 @@ winrt::Microsoft::UI::Xaml::Media::Imaging::WriteableBitmap shell_app_icon(
   return bitmap;
 }
 
+winrt::Microsoft::UI::Xaml::Controls::ScrollViewer find_file_scroll(
+    winrt::Microsoft::UI::Xaml::DependencyObject const& node) {
+  using Tree = winrt::Microsoft::UI::Xaml::Media::VisualTreeHelper;
+  if (auto view = node.try_as<winrt::Microsoft::UI::Xaml::Controls::ScrollViewer>()) return view;
+  for (int i = 0; i < Tree::GetChildrenCount(node); ++i) {
+    if (auto view = find_file_scroll(Tree::GetChild(node, i))) return view;
+  }
+  return nullptr;
+}
+
 struct RowContent {
+  winrt::Microsoft::UI::Xaml::Controls::TextBlock title{nullptr}, subtitle{nullptr};
   winrt::Microsoft::UI::Xaml::Controls::Grid root{nullptr};
   winrt::Microsoft::UI::Xaml::Controls::Border enter_chip{nullptr};
   // Selection/focus ring: 1.5px inset in the actions layer, 2px focus
@@ -616,7 +626,7 @@ RowContent build_row_content(
   mx::Controls::Grid::SetColumnSpan(selection_ring, 5);
   root.Children().Append(selection_ring);
 
-  return {root, enter_chip, selection_ring};
+  return {title, subtitle_label, root, enter_chip, selection_ring};
 }
 
 // ---- hotkey grammar -------------------------------------------------------
@@ -1270,17 +1280,33 @@ void MainWindow::FinishNativeSetup() {
   // The ↵ chip follows the list selection.
   ResultsList().SelectionChanged(
       [this](auto&&, auto&&) { UpdateEnterChips(); UpdateFilePosition(); });
-  ResultsList().AddHandler(
-      winrt::Microsoft::UI::Xaml::UIElement::PointerWheelChangedEvent(),
-      winrt::Microsoft::UI::Xaml::Input::PointerEventHandler(
-          [this](auto const&, winrt::Microsoft::UI::Xaml::Input::PointerRoutedEventArgs const& e) {
-            if (!files_.active() || actions_mode_ || !files_.page.count) return;
-            auto const delta = e.GetCurrentPoint(ResultsList()).Properties().MouseWheelDelta();
-            if (delta) {
-              MoveSelection(delta > 0 ? -3 : 3);
-              e.Handled(true);
-            }
-          }), true);
+  // Follow the actual viewport, including touch, the scroll thumb and
+  // high resolution wheels. Do not intercept unrelated pointer events.
+  ResultsList().Loaded([weak = get_weak()](auto const&, auto const&) {
+    auto self = weak.get();
+    if (!self || self->file_scroll_hooked_) return;
+    auto view = find_file_scroll(self->ResultsList());
+    if (!view) return;
+    self->file_scroll_hooked_ = true;
+    view.ViewChanged([weak](winrt::Windows::Foundation::IInspectable const& sender, auto const&) {
+      auto owner = weak.get();
+      if (!owner || owner->actions_mode_ || !owner->files_.active() ||
+          owner->files_.loading || owner->files_.wanted != -2 || !owner->files_.page.count) return;
+      auto scroller = sender.as<winrt::Microsoft::UI::Xaml::Controls::ScrollViewer>();
+      auto const extent = scroller.ExtentHeight();
+      int const count = static_cast<int>(owner->rows_.size());
+      if (count == 0 || extent <= scroller.ViewportHeight()) return;
+      auto const unit = extent / count;
+      auto const top = scroller.VerticalOffset();
+      auto const bottom = top + scroller.ViewportHeight();
+      int const index = owner->ResultsList().SelectedIndex();
+      int const first = std::clamp(static_cast<int>(top / unit), 0, count - 1);
+      int const last = std::clamp(static_cast<int>(bottom / unit) - 1, first, count - 1);
+      if (index < first || index > last) {
+        owner->MoveSelection((first + last) / 2 - index);
+      }
+    });
+  });
   // The results list is one tab stop as a whole; while it owns keyboard
   // focus the selected row carries the 2px accent-text focus ring.
   ResultsList().GotFocus([this](auto&&, auto&&) {
@@ -2276,8 +2302,7 @@ winrt::fire_and_forget MainWindow::SearchAsync(std::wstring query, bool more) {
         // Only the newest query may paint; stale completions are dropped.
         if (generation == window->search_generation_.load()) {
           auto& nav = window->files_;
-          nav.loading = false;
-          if (window->actions_mode_) return;
+          if (window->actions_mode_) { nav.loading = false; return; }
           if (!more && nav.pinned && nav.active()) {
             nav.dirty = true;
             window->SearchAsync(std::wstring(window->QueryBox().Text()), true);
@@ -2317,6 +2342,7 @@ winrt::fire_and_forget MainWindow::SearchAsync(std::wstring query, bool more) {
             }
             nav.page.report(started);
           }
+          nav.loading = false;
           if (is_acceptance_run() &&
               launcher::file_query(std::wstring(window->QueryBox().Text()))) {
             ::SetPropW(window->WindowHandle(), L"Fulcrum.Acceptance.FileReply",
@@ -2408,40 +2434,67 @@ void MainWindow::ApplyResults(std::vector<rivet_app::ResultRow> rows,
       selected_arg = rows_[static_cast<std::size_t>(previous)].arg;
     }
   }
-  rows_ = std::move(rows);
-  auto items = ResultsList().Items();
-  items.Clear();
-  enter_chips_.clear();
-  selection_rings_.clear();
-  auto const sensitive_label = t("sensitiveBadge");  // t() already returns wstring
-  for (auto const& row : rows_) {
-    auto content = build_row_content(row, ResultsList().ActualTheme(),
-                                     sensitive_label);
-    enter_chips_.push_back(content.enter_chip);
-    selection_rings_.push_back(content.selection_ring);
-    winrt::Microsoft::UI::Xaml::Controls::ListViewItem item;
-    item.Content(content.root);
-    if (actions) {
-      // Actions layer: selection reads as the neutral hover plus the
-      // 1.5px inset accent-text ring, not the amber fill — "which layer
-      // am I in" is visible, not read. ThemeResource resolves through
-      // the element's own resources first, so per-item overrides swap
-      // the selection brushes for this container only.
-      namespace wum = winrt::Microsoft::UI::Xaml::Media;
-      auto const hover = wum::SolidColorBrush{
-          hover_color(ResultsList().ActualTheme())};
-      auto const transparent = wum::SolidColorBrush{
-          winrt::Windows::UI::Color{0x00, 0, 0, 0}};
-      item.Resources().Insert(
-          winrt::box_value(L"ListViewItemBackgroundSelected"), hover);
-      item.Resources().Insert(
-          winrt::box_value(L"ListViewItemBackgroundSelectedPointerOver"),
-          hover);
-      item.Resources().Insert(
-          winrt::box_value(L"ListViewItemBackgroundSelectedPressed"),
-          transparent);
+  // Rebind the two text fields without recreating 64 grids, icons and
+  // selection adornments at every boundary. Other row kinds keep their
+  // specialized layouts.
+  bool const reuse = !actions && files_.active() && rows.size() == rows_.size() &&
+      rows.size() == file_titles_.size() &&
+      std::equal(rows.begin(), rows.end(), rows_.begin(), [](auto const& a, auto const& b) {
+        return a.id == "file.open" && b.id == a.id && a.badge == b.badge;
+      });
+  if (reuse) {
+    auto theme = ResultsList().ActualTheme();
+    for (std::size_t i = 0; i < rows.size(); ++i) {
+      if (rows_[i].title != rows[i].title || rows_[i].meta != rows[i].meta) {
+        file_titles_[i].Inlines().Clear();
+        fill_highlighted(file_titles_[i], to_wide(rows[i].title), meta_ranges(rows[i].meta, 't'), theme);
+      }
+      if (rows_[i].arg != rows[i].arg || rows_[i].meta != rows[i].meta) {
+        file_paths_[i].Inlines().Clear();
+        fill_highlighted(file_paths_[i], to_wide(rows[i].subtitle), meta_ranges(rows[i].meta, 's'), theme);
+      }
     }
-    items.Append(item);
+    rows_ = std::move(rows);
+  } else {
+    rows_ = std::move(rows);
+    auto items = ResultsList().Items();
+    file_titles_.clear();
+    file_paths_.clear();
+    items.Clear();
+    enter_chips_.clear();
+    selection_rings_.clear();
+    auto const sensitive_label = t("sensitiveBadge");  // t() already returns wstring
+    for (auto const& row : rows_) {
+      auto content = build_row_content(row, ResultsList().ActualTheme(),
+                                       sensitive_label);
+      file_titles_.push_back(content.title);
+      file_paths_.push_back(content.subtitle);
+      enter_chips_.push_back(content.enter_chip);
+      selection_rings_.push_back(content.selection_ring);
+      winrt::Microsoft::UI::Xaml::Controls::ListViewItem item;
+      item.Content(content.root);
+      if (actions) {
+        // Actions layer: selection reads as the neutral hover plus the
+        // 1.5px inset accent-text ring, not the amber fill — "which layer
+        // am I in" is visible, not read. ThemeResource resolves through
+        // the element's own resources first, so per-item overrides swap
+        // the selection brushes for this container only.
+        namespace wum = winrt::Microsoft::UI::Xaml::Media;
+        auto const hover = wum::SolidColorBrush{
+            hover_color(ResultsList().ActualTheme())};
+        auto const transparent = wum::SolidColorBrush{
+            winrt::Windows::UI::Color{0x00, 0, 0, 0}};
+        item.Resources().Insert(
+            winrt::box_value(L"ListViewItemBackgroundSelected"), hover);
+        item.Resources().Insert(
+            winrt::box_value(L"ListViewItemBackgroundSelectedPointerOver"),
+            hover);
+        item.Resources().Insert(
+            winrt::box_value(L"ListViewItemBackgroundSelectedPressed"),
+            transparent);
+      }
+      items.Append(item);
+    }
   }
   if (!rows_.empty()) {
     auto preserved = -1;

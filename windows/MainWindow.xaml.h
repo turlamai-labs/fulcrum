@@ -138,6 +138,8 @@ struct MainWindow : MainWindowT<MainWindow> {
   void UpdateFilePosition();
   fulcrum::files::Navigation files_;
   std::wstring file_hint_;
+  bool file_scroll_hooked_{};
+  std::vector<winrt::Microsoft::UI::Xaml::Controls::TextBlock> file_titles_, file_paths_;
   void RunSelected();
   void RunCommand(rivet_app::ResultRow row, std::string query);
   void RefreshCommandHotkeys();
