@@ -1776,10 +1776,46 @@ struct Launcher {
                              offset + bounds.origin.y + bounds.size.height);
   }
 
+  // The bounded pool shares the life of the result list. Rebind only
+  // filename/path labels for file-to-file transitions of the same size.
+  std::vector<std::pair<GtkLabel*, GtkLabel*>> file_labels;
+  bool rebind_files() {
+    if (actions_mode || !files.active() || file_labels.size() != rows.size() ||
+        !std::all_of(rows.begin(), rows.end(), [](auto const& row) {
+          return row.id == "file.open" && row.badge.empty();
+        })) return false;
+    for (std::size_t i = 0; i < rows.size(); ++i) {
+      auto [title, path] = file_labels[i];
+      auto const& row = rows[i];
+      gtk_label_set_text(title, row.title.c_str());
+      gtk_label_set_text(path, row.subtitle.c_str());
+      gtk_label_set_attributes(title, nullptr);
+      gtk_label_set_attributes(path, nullptr);
+      apply_hit_attributes(title, row.meta, 't', row.title);
+      apply_hit_attributes(path, row.meta, 's', row.subtitle);
+    }
+    return true;
+  }
+
   void refresh_results(std::string const& selected_arg = {},
                        std::string const& selected_id = "settings.set") {
-    // Rebuild the list; simple and correct beats incremental cleverness at
-    // this list size (≤ max-results rows).
+    if (!rebind_files()) {
+      file_labels.clear();
+      build_result_rows();
+    }
+    if (!rows.empty()) {
+      auto selected = std::find_if(rows.begin(), rows.end(), [&](auto const& row) {
+        return row.id == selected_id && row.arg == selected_arg;
+      });
+      int const index = selected == rows.end() ? 0 :
+          static_cast<int>(std::distance(rows.begin(), selected));
+      gtk_list_box_select_row(results,
+                              gtk_list_box_get_row_at_index(results, index));
+    }
+    update_panel_height();
+  }
+
+  void build_result_rows() {
     for (GtkWidget* child = gtk_widget_get_first_child(GTK_WIDGET(results));
          child != nullptr;) {
       GtkWidget* next = gtk_widget_get_next_sibling(child);
@@ -1856,18 +1892,10 @@ struct Launcher {
       gtk_widget_set_valign(enter, GTK_ALIGN_CENTER);
       gtk_box_append(GTK_BOX(box), enter);
 
+      if (row.id == "file.open" && row.badge.empty())
+        file_labels.emplace_back(GTK_LABEL(title), GTK_LABEL(subtitle));
       gtk_list_box_append(results, box);
     }
-    if (!rows.empty()) {
-      auto selected = std::find_if(rows.begin(), rows.end(), [&](auto const& row) {
-        return row.id == selected_id && row.arg == selected_arg;
-      });
-      int const index = selected == rows.end() ? 0 :
-          static_cast<int>(std::distance(rows.begin(), selected));
-      gtk_list_box_select_row(results,
-                              gtk_list_box_get_row_at_index(results, index));
-    }
-    update_panel_height();
   }
 
   // The launcher uses one fixed geometry; result and overlay updates
