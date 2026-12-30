@@ -955,22 +955,26 @@ final class LauncherModel: ObservableObject {
             scheduleFileRefresh()
             return
         }
-        searchTask?.cancel()
-        searchTask = Task { [weak self] in
+        // Revisions must not cancel the user's edit or keep restarting
+        // its debounce. Coalesce notifications while a refresh is queued.
+        guard refreshTask == nil, !showingActions else { return }
+        let generation = searchGeneration
+        let text = query
+        refreshTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 250_000_000)
-            guard !Task.isCancelled else { return }
-            guard let self, let api = self.api else { return }
-            let text = self.query
+            guard !Task.isCancelled, let self else { return }
+            self.refreshTask = nil
+            guard let api = self.api, generation == self.searchGeneration,
+                  text == self.query, !self.showingActions else { return }
             do {
                 let result = try await api.search(text)
-                await MainActor.run { [weak self] in
-                    guard let self else { return }
-                    guard text == self.query else { return }
-                    self.rows = result
-                    self.selection = result.first?.rowId
-                }
+                guard generation == self.searchGeneration, text == self.query,
+                      !self.showingActions else { return }
+                let selected = self.selection
+                self.rows = result
+                self.selection = result.first(where: { $0.rowId == selected })?.rowId ?? result.first?.rowId
             } catch {
-                // A failed refresh is silent: the stale rows stay.
+                // A failed refresh leaves the visible answer in place.
             }
         }
     }
