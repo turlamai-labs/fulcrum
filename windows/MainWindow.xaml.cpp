@@ -2045,7 +2045,8 @@ void MainWindow::OnRevisionTimerTick(
   if (files_.active() && (files_.page.busy || files_.wanted != -2)) {
     SearchAsync(std::wstring(QueryBox().Text()), true);
   } else if (!files_.pinned) {
-    files_.dirty = false;
+    // Finishing a staged read cannot acknowledge a newer index revision.
+    if (files_.staged.empty()) files_.dirty = false;
     SearchAsync(std::wstring(QueryBox().Text()));
   }
 }
@@ -2713,6 +2714,8 @@ void MainWindow::ShowActionsForSelection() {
 }
 
 void MainWindow::CloseActions() {
+  // Only the empty-actions notice belongs to this dismissed menu.
+  if (last_status_ == t("noSecondaryActions")) SetStatusOk(t("readyStatus"));
   // Esc restores the originating row by item id — never the first row;
   // a row filtered away falls back to the primary action.
   pending_restore_id_ = actions_parent_id_;
