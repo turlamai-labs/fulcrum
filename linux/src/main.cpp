@@ -19,6 +19,7 @@
 #include <X11/extensions/XTest.h>
 
 #include "../GeneratedI18n.hpp"
+#include "../../shared/FileWindow.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -1137,6 +1138,9 @@ struct Launcher {
   std::vector<ResultRow> rows;
   guint search_source{0};
   bool search_pending{false};
+  fulcrum::files::Navigation files;
+  guint file_poll{};
+  double wheel_delta{};
   guint focus_loss_source{0};
   // Focus-loss dismissal starts only after the compositor has activated this
   // presentation at least once. Wayland may report a newly presented surface
@@ -1302,11 +1306,13 @@ struct Launcher {
   // Coalesce revisions without delaying typing or invalidating the
   // current answer. A final revision during a slow search still gets a turn.
   void refresh_for_revision() {
+    if (files.pinned) { files.dirty = true; return; }
     if (search_source || actions_mode || shutting_down.load()) return;
     search_source = g_timeout_add(250, [](gpointer) -> int {
       auto& l = Launcher::instance();
       if (l.search_pending && !l.shutting_down.load()) return G_SOURCE_CONTINUE;
       l.search_source = 0;
+      if (l.files.pinned) { l.files.dirty = true; return G_SOURCE_REMOVE; }
       if (!l.actions_mode && !l.shutting_down.load())
         l.run_search(gtk_editable_get_text(GTK_EDITABLE(l.search)), {}, true);
       return G_SOURCE_REMOVE;
@@ -1619,10 +1625,12 @@ struct Launcher {
     std::string error;
     std::string selected_arg;
     bool revision{false};
+    bool more{false};
+    fulcrum::files::Page page;
   };
 
   void run_search(std::string const& query, std::string selected_arg = {},
-                  bool revision = false) {
+                  bool revision = false, bool more = false) {
     if (api == nullptr || shutting_down.load(std::memory_order_acquire)) {
       return;
     }
@@ -1632,9 +1640,12 @@ struct Launcher {
     boxed->selected_arg = std::move(selected_arg);
     boxed->revision = revision;
     search_pending = true;
-    std::thread([api_raw, query, boxed]() mutable {
+    boxed->more = more;
+    auto token = more ? files.page.token : std::string{};
+    int target = more ? files.position(file_index()) : 0;
+    std::thread([api_raw, query, boxed, token, target]() mutable {
       try {
-        for (auto const& cells : api_raw->search(query).get()) {
+        for (auto const& cells : boxed->page.fetch(*api_raw, query, token, target)) {
           boxed->rows.push_back(parse_row(cells));
         }
         boxed->ok = true;
@@ -1661,6 +1672,14 @@ struct Launcher {
       finish_initial_presentation();
       return;
     }
+    if (result.revision && !result.more && files.pinned) {
+      files.dirty = true;
+      if (files.wanted != -2 || files.page.busy) request_files();
+      return;
+    }
+    auto started = fulcrum::files::Clock::now();
+    if (result.more && files.wanted == -2) files.wanted = files.position(file_index());
+    files.page = result.page;
     std::string selected_id = "settings.set";
     if (result.revision) {
       // Read selection at paint time: keyboard navigation can continue
@@ -1673,10 +1692,73 @@ struct Launcher {
         result.selected_arg = row.arg;
       }
     }
-    rows = std::move(result.rows);
-    refresh_results(result.selected_arg, selected_id);
-    if (result.revision) scroll_to_selection();
+    bool same = files.active() && rows.size() == result.rows.size() &&
+        std::equal(rows.begin(), rows.end(), result.rows.begin(), [](auto const& a, auto const& b) {
+          return a.id == "file.open" && a.arg == b.arg && a.meta == b.meta;
+        });
+    if (!same) {
+      rows = std::move(result.rows);
+      refresh_results(result.selected_arg, selected_id);
+    }
+    if (files.active()) {
+      int next = files.resolve(static_cast<int>(rows.size()));
+      if (next >= 0) gtk_list_box_select_row(results, gtk_list_box_get_row_at_index(results, next));
+      update_file_position();
+      if (!same || next >= 0) {
+        gtk_widget_add_tick_callback(GTK_WIDGET(results),
+            [](GtkWidget*, GdkFrameClock*, gpointer) -> gboolean {
+              auto& l = Launcher::instance();
+              if (l.files.active() && !l.actions_mode) l.scroll_to_selection();
+              return G_SOURCE_REMOVE;
+            }, nullptr, nullptr);
+      }
+      if ((files.page.busy || files.wanted != -2) && !file_poll) {
+        file_poll = g_timeout_add(100, [](gpointer) -> int {
+          auto& l = Launcher::instance();
+          l.file_poll = 0;
+          if (l.files.active() && !l.actions_mode && !l.search_pending &&
+              (l.files.page.busy || l.files.wanted != -2)) l.request_files();
+          return G_SOURCE_REMOVE;
+        }, nullptr);
+      }
+      files.page.report(started);
+    } else if (result.revision) scroll_to_selection();
     finish_initial_presentation();
+  }
+
+  int file_index() const {
+    auto* selected = gtk_list_box_get_selected_row(results);
+    return selected ? gtk_list_box_row_get_index(selected) : 0;
+  }
+
+  void update_file_position() {
+    if (!files.active() || actions_mode) return;
+    auto text = files.label(file_index()) + "   " + tr("navigationHint");
+    gtk_label_set_text(navigation_hint, text.c_str());
+  }
+
+  void request_files() {
+    run_search(gtk_editable_get_text(GTK_EDITABLE(search)), {}, true, true);
+  }
+
+  void move_file(int delta) {
+    auto start = fulcrum::files::Clock::now();
+    files.move(file_index(), delta);
+    int size = static_cast<int>(rows.size());
+    int next = files.resolve(size);
+    if (next >= 0) {
+      gtk_list_box_select_row(results, gtk_list_box_get_row_at_index(results, next));
+      scroll_to_selection();
+      update_file_position();
+    }
+    if (next >= 0) files.page.report(start, "move");
+    if (!files.pinned && files.dirty) {
+      files.dirty = false;
+      files.wanted = 0;
+      run_search(gtk_editable_get_text(GTK_EDITABLE(search)), {}, true);
+    } else if (!search_pending && (next < 0 || files.near_edge(next, size))) {
+      request_files();
+    }
   }
 
   void scroll_to_selection() {
@@ -1872,6 +1954,8 @@ struct Launcher {
     gtk_label_set_text(navigation_hint, tr("navigationHint").c_str());
     gtk_widget_set_visible(actions_modebar, FALSE);
     gtk_widget_remove_css_class(GTK_WIDGET(results), "actions-mode");
+    update_file_position();
+    scroll_to_selection();
     gtk_widget_grab_focus(GTK_WIDGET(search));
   }
 
@@ -1962,7 +2046,7 @@ struct Launcher {
       auto* boxed = new RunOutcome;
       try {
         auto run_row = row;
-        if (!query_text.empty()) {
+        if (!query_text.empty() && row.id != "file.open") {
           auto fresh = api_raw->search(query_text).get();
           for (auto const& cells : fresh) {
             ResultRow const candidate = parse_row(cells);
@@ -6257,6 +6341,10 @@ void on_search_changed(GtkEntry* entry, gpointer) {
   // A result for the previous text must not paint during debounce.
   launcher.search_generation.fetch_add(1);
   launcher.search_pending = false;
+  if (launcher.files.active()) {
+    gtk_label_set_text(launcher.navigation_hint, tr("navigationHint").c_str());
+    launcher.files = {};
+  }
   // Debounce fast typing.
   launcher.search_source =
       g_timeout_add(120, [](gpointer) -> int {
@@ -6300,6 +6388,22 @@ gboolean on_key_pressed(GtkEventControllerKey*, guint keyval, guint,
     if (layer_key) {
       return FALSE;
     }
+  }
+  auto& file_launcher = Launcher::instance();
+  if (!file_launcher.query_composing && !file_launcher.actions_mode &&
+      file_launcher.files.active() && file_launcher.files.page.count &&
+      !(state & (GDK_CONTROL_MASK | GDK_ALT_MASK | GDK_SHIFT_MASK))) {
+    int delta = 0;
+    switch (keyval) {
+      case GDK_KEY_Up: delta = -1; break;
+      case GDK_KEY_Down: delta = 1; break;
+      case GDK_KEY_Page_Up: delta = -8; break;
+      case GDK_KEY_Page_Down: delta = 8; break;
+      case GDK_KEY_Home: delta = fulcrum::files::Navigation::home; break;
+      case GDK_KEY_End: delta = fulcrum::files::Navigation::end; break;
+      default: break;
+    }
+    if (delta) { file_launcher.move_file(delta); return TRUE; }
   }
   // Ctrl+K equivalent: the selected row's secondary actions.
   if (keyval == GDK_KEY_k && (state & GDK_CONTROL_MASK) != 0) {
@@ -6608,6 +6712,21 @@ void on_activate(GtkApplication* app, gpointer) {
   gtk_list_box_set_selection_mode(GTK_LIST_BOX(results), GTK_SELECTION_SINGLE);
   gtk_list_box_set_activate_on_single_click(GTK_LIST_BOX(results), FALSE);
   launcher.results = GTK_LIST_BOX(results);
+  auto* wheel = gtk_event_controller_scroll_new(GTK_EVENT_CONTROLLER_SCROLL_VERTICAL);
+  gtk_event_controller_set_propagation_phase(wheel, GTK_PHASE_CAPTURE);
+  g_signal_connect(wheel, "scroll", G_CALLBACK(+[](GtkEventControllerScroll*, double, double dy, gpointer) -> gboolean {
+    auto& l = Launcher::instance();
+    if (l.actions_mode || !l.files.active() || !l.files.page.count) return FALSE;
+    l.wheel_delta += dy * 3;
+    int steps = static_cast<int>(l.wheel_delta);
+    l.wheel_delta -= steps;
+    if (steps) l.move_file(steps);
+    return TRUE;
+  }), nullptr);
+  gtk_widget_add_controller(scrolled, wheel);
+  g_signal_connect(results, "row-selected", G_CALLBACK(+[](GtkListBox*, GtkListBoxRow*, gpointer) {
+    Launcher::instance().update_file_position();
+  }), nullptr);
   gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scrolled), results);
 
   auto* hint = gtk_label_new("↑↓ navigate · ↵ run · esc hide — Fulcrum");
