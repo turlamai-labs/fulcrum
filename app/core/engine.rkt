@@ -51,7 +51,8 @@
          "websearch.rkt"
          "workflows.rkt")
 
-(provide (struct-out engine)
+(provide current-file-window? file-open-result row-meta
+         (struct-out engine)
          (struct-out result)
          make-engine
          engine-search
@@ -1127,6 +1128,7 @@
 ;; `find <query>` claims file search. All three platforms have a real
 ;; provider (files.rkt); the honest row below appears only when the
 ;; platform's search tool is missing entirely, naming what would restore it.
+(define current-file-window? (make-parameter #f))
 (define (files-provider engine)
   ;; The settings page can switch this surface off; an off provider
   ;; answers nothing instead of building rows that are dropped.
@@ -1140,7 +1142,7 @@
       [(member lowered file-index-status-queries)
        (list (file-index-status-row engine))]
       [(not (string-prefix? lowered find-file-prefix)) '()]
-      [(and (eq? (engine-file-search-os engine) 'windows)
+      [(and (not (current-file-window?)) (eq? (engine-file-search-os engine) 'windows)
             (regexp-match #px"^page:([1-9][0-9]{0,8}) +(.+)$"
                           (string-trim (substring query (string-length find-file-prefix)))))
        => (lambda (m)
@@ -1191,7 +1193,7 @@
                   (define hits (file-search-result-hits search))
                   (cond
                     [(null? hits) (list (file-search-empty-row engine))]
-                    [(and background? (>= (length hits) (engine-max-results engine))
+                    [(and (not (current-file-window?)) background? (>= (length hits) (engine-max-results engine))
                           (andmap (lambda (hit) (string-ci=? text (car hit))) hits)
                           (windows-exact-results engine text 1)) => values]
                     [(eq? pass 'pending)

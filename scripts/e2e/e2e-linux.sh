@@ -16,6 +16,7 @@ export FULCRUM_ACCEPTANCE_HOTKEY=1 FULCRUM_V3_EVIDENCE=1
 export FULCRUM_ACCEPTANCE_EXECUTABLE="${2:-$executable}"
 unset DISPLAY
 mkdir -p "$HOME/Downloads/项目" "$FULCRUM_DATA_DIR" "$XDG_RUNTIME_DIR"; chmod 700 "$XDG_RUNTIME_DIR"
+for i in {000..320}; do printf 'sample\n' > "$HOME/Downloads/fcnavprobe-$i.txt"; done
 printf '%s\n' fixture > "$HOME/Downloads/项目/fulcrumcatalogprobe 雷达.txt"
 # Weston's headless backend deliberately has no input seat, so it cannot
 # grant real keyboard focus. Nest the Wayland compositor in Xvfb instead:
@@ -64,6 +65,7 @@ export AT_SPI_BUS_ADDRESS="$(gdbus call --session --dest org.a11y.Bus --object-p
 cd "$repo"; "$executable" >"$output/application.log" 2>&1 & app_pid=$!
 /usr/bin/python3 "$repo/scripts/e2e/linux-atspi.py" --output "$output"
 [[ "$(cat "$FULCRUM_DATA_DIR/v3-hit")" == V3 ]]
+sed 's/^/file-nav /' "$FULCRUM_DATA_DIR/navigation.tsv"
 echo "e2e: GTK4 query returned a resident V3 candidate"
 stop_bounded "$app_pid" || true; wait "$app_pid" 2>/dev/null || true; app_pid=""; trap - EXIT
 kill -TERM "$atspi_pid" "$weston_pid" "$xvfb_pid" 2>/dev/null || true; wait "$atspi_pid" "$weston_pid" "$xvfb_pid" 2>/dev/null || true

@@ -9,6 +9,7 @@ driver="$output/macos-ax"
 home="${FULCRUM_TEST_PROFILE:-$output/run-$$}/home"
 data="${FULCRUM_TEST_PROFILE:-$output/run-$$}/data"
 mkdir -p "$output" "$home/Downloads" "$data"
+for i in {000..320}; do printf 'sample\n' > "$home/Downloads/fcnavprobe-$i.txt"; done
 printf '%s\n' fixture > "$home/Downloads/fulcrumcatalogprobe 雷达.txt"
 [[ -x "$app" ]]
 rm -f "$data/v3-hit"
@@ -21,6 +22,7 @@ trap cleanup EXIT
 "$driver" --pid "$app_pid" --output "$output" --downloads "$home/Downloads" "$mode"
 if [[ "$mode" != --baseline ]]; then
   [[ "$(cat "$data/v3-hit")" == V3 ]]
+  sed 's/^/file-nav /' "$data/navigation.tsv"
   echo "e2e: SwiftUI query returned a resident V3 candidate"
 fi
 for _ in $(seq 1 200); do kill -0 "$app_pid" 2>/dev/null || break; sleep 0.05; done

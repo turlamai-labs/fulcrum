@@ -197,6 +197,10 @@ public struct RivetAPI: Sendable {
         let rivetResult = try await client.call("clipboard-reveal", arguments: [encode_String(id)])
         return try decode_String(rivetResult)
     }
+    public func file_window(query: String, token: String, target: Int64) async throws -> [[String]] {
+        let rivetResult = try await client.call("file-window", arguments: [encode_String(query), encode_String(token), encode_Int64(target)])
+        return try decode__List_List_String_(rivetResult)
+    }
     public func fs_reconcile(dir: String) async throws -> String {
         let rivetResult = try await client.call("fs-reconcile", arguments: [encode_String(dir)])
         return try decode_String(rivetResult)

@@ -410,7 +410,18 @@ winrt::Microsoft::UI::Xaml::Media::Imaging::WriteableBitmap shell_app_icon(
   return bitmap;
 }
 
+winrt::Microsoft::UI::Xaml::Controls::ScrollViewer find_file_scroll(
+    winrt::Microsoft::UI::Xaml::DependencyObject const& node) {
+  using Tree = winrt::Microsoft::UI::Xaml::Media::VisualTreeHelper;
+  if (auto view = node.try_as<winrt::Microsoft::UI::Xaml::Controls::ScrollViewer>()) return view;
+  for (int i = 0; i < Tree::GetChildrenCount(node); ++i) {
+    if (auto view = find_file_scroll(Tree::GetChild(node, i))) return view;
+  }
+  return nullptr;
+}
+
 struct RowContent {
+  winrt::Microsoft::UI::Xaml::Controls::TextBlock title{nullptr}, subtitle{nullptr};
   winrt::Microsoft::UI::Xaml::Controls::Grid root{nullptr};
   winrt::Microsoft::UI::Xaml::Controls::Border enter_chip{nullptr};
   // Selection/focus ring: 1.5px inset in the actions layer, 2px focus
@@ -615,7 +626,7 @@ RowContent build_row_content(
   mx::Controls::Grid::SetColumnSpan(selection_ring, 5);
   root.Children().Append(selection_ring);
 
-  return {root, enter_chip, selection_ring};
+  return {title, subtitle_label, root, enter_chip, selection_ring};
 }
 
 // ---- hotkey grammar -------------------------------------------------------
@@ -1268,7 +1279,37 @@ void MainWindow::FinishNativeSetup() {
 
   // The ↵ chip follows the list selection.
   ResultsList().SelectionChanged(
-      [this](auto&&, auto&&) { UpdateEnterChips(); });
+      [this](auto&&, auto&&) { UpdateEnterChips(); UpdateFilePosition(); });
+  // Follow the actual viewport, including touch, the scroll thumb and
+  // high resolution wheels. Do not intercept unrelated pointer events.
+  ResultsList().Loaded([weak = get_weak()](auto const&, auto const&) {
+    auto self = weak.get();
+    if (!self || self->file_scroll_hooked_) return;
+    auto view = find_file_scroll(self->ResultsList());
+    if (!view) return;
+    self->file_scroll_hooked_ = true;
+    view.ViewChanged([weak](winrt::Windows::Foundation::IInspectable const& sender, auto const&) {
+      auto owner = weak.get();
+      if (!owner || owner->actions_mode_ || !owner->files_.active() ||
+          owner->files_.loading || owner->files_.wanted != -2 || !owner->files_.page.count) return;
+      auto scroller = sender.as<winrt::Microsoft::UI::Xaml::Controls::ScrollViewer>();
+      auto const extent = scroller.ExtentHeight();
+      int const count = static_cast<int>(owner->rows_.size());
+      if (count == 0 || extent <= scroller.ViewportHeight()) return;
+      auto const unit = extent / count;
+      auto const top = scroller.VerticalOffset();
+      auto const bottom = top + scroller.ViewportHeight();
+      int const index = owner->ResultsList().SelectedIndex();
+      int const first = std::clamp(static_cast<int>(top / unit), 0, count - 1);
+      int const last = std::clamp(static_cast<int>(bottom / unit) - 1, first, count - 1);
+      // Extent is an estimate. Do not turn a partly visible item or
+      // a pending keyboard ScrollIntoView into another user gesture.
+      if (index >= 0 && (index + 1 < first || index > last + 1) &&
+          fulcrum::files::Clock::now() >= owner->file_scroll_after_) {
+        owner->MoveSelection((first + last) / 2 - index);
+      }
+    });
+  });
   // The results list is one tab stop as a whole; while it owns keyboard
   // focus the selected row carries the 2px accent-text focus ring.
   ResultsList().GotFocus([this](auto&&, auto&&) {
@@ -1983,6 +2024,7 @@ void MainWindow::DismissDetailPanel() {
 }
 
 void MainWindow::RefreshForRevision() {
+  if (files_.active()) files_.dirty = true;
   // Never postpone an already scheduled repaint during a continuous scan.
   if (quitting_ || actions_mode_ || query_timer_.IsRunning() ||
       revision_timer_.IsRunning()) return;
@@ -2000,7 +2042,13 @@ void MainWindow::OnRevisionTimerTick(
     revision_timer_.Start();
     return;
   }
-  SearchAsync(std::wstring(QueryBox().Text()));
+  if (files_.active() && (files_.page.busy || files_.wanted != -2)) {
+    SearchAsync(std::wstring(QueryBox().Text()), true);
+  } else if (!files_.pinned) {
+    // Finishing a staged read cannot acknowledge a newer index revision.
+    if (files_.staged.empty()) files_.dirty = false;
+    SearchAsync(std::wstring(QueryBox().Text()));
+  }
 }
 
 void MainWindow::OnQueryTimerTick(
@@ -2068,6 +2116,8 @@ void MainWindow::QueryBox_TextChanged(
   if (is_acceptance_run()) {
     ::RemovePropW(WindowHandle(), L"Fulcrum.Acceptance.FileReply");
   }
+  files_ = {};
+  file_hint_.clear();
   // Paint before the debounce, backend round trip and first catalog read.
   if (!actions_mode_) {
     HintBar().Text(t(launcher::file_query(std::wstring(QueryBox().Text()))
@@ -2088,6 +2138,25 @@ void MainWindow::QueryBox_TextChanged(
 void MainWindow::Panel_PreviewKeyDown(
     winrt::Windows::Foundation::IInspectable const&,
     Microsoft::UI::Xaml::Input::KeyRoutedEventArgs const& args) {
+  if (!args.Handled() && files_.active() && !actions_mode_ && !IsImeComposing() &&
+      !(::GetAsyncKeyState(VK_CONTROL) & 0x8000) && !(::GetAsyncKeyState(VK_SHIFT) & 0x8000)) {
+    using Key = winrt::Windows::System::VirtualKey;
+    int delta = 0;
+    switch (args.Key()) {
+      case Key::PageDown: delta = 8; break;
+      case Key::PageUp: delta = -8; break;
+      case Key::Home: delta = fulcrum::files::Navigation::home; break;
+      case Key::End: delta = fulcrum::files::Navigation::end; break;
+      case Key::Down: delta = 1; break;
+      case Key::Up: delta = -1; break;
+      default: break;
+    }
+    if (delta) {
+      args.Handled(true);
+      MoveSelection(delta);
+      return;
+    }
+  }
   if (args.Key() != winrt::Windows::System::VirtualKey::Escape || args.Handled()) return;
   HWND hwnd = WindowHandle();
   auto const visible = winrt::Microsoft::UI::Xaml::Visibility::Visible;
@@ -2204,7 +2273,7 @@ void MainWindow::ResultsList_DoubleTapped(
   RunSelected();
 }
 
-winrt::fire_and_forget MainWindow::SearchAsync(std::wstring const& query) {
+winrt::fire_and_forget MainWindow::SearchAsync(std::wstring query, bool more) {
   if (api_ == nullptr) {
     co_return;
   }
@@ -2214,16 +2283,20 @@ winrt::fire_and_forget MainWindow::SearchAsync(std::wstring const& query) {
   auto const weak = get_weak();
   auto api = api_;
   auto const utf8_query = to_utf8(query);
+  auto const token = more ? files_.page.token : files_.staged;
+  auto const target = more ? files_.position(ResultsList().SelectedIndex()) : 0;
+  files_.loading = true;
 
   try {
     co_await winrt::resume_background();
-    auto const raw_rows = api->search(utf8_query).get();
+    fulcrum::files::Page page;
+    auto const raw_rows = page.fetch(*api, utf8_query, token, target);
     std::vector<rivet_app::ResultRow> rows;
     rows.reserve(raw_rows.size());
     for (auto const& cells : raw_rows) {
       rows.push_back(rivet_app::ResultRow::from(cells));
     }
-    dispatcher.TryEnqueue([weak, rows = std::move(rows), generation]() mutable {
+    dispatcher.TryEnqueue([weak, rows = std::move(rows), generation, page, more]() mutable {
       if (auto window = weak.get()) {
         // This answer is no longer in flight even when a newer query
         // superseded it; only the matching generation clears the marker.
@@ -2232,6 +2305,23 @@ winrt::fire_and_forget MainWindow::SearchAsync(std::wstring const& query) {
             expected, 0);
         // Only the newest query may paint; stale completions are dropped.
         if (generation == window->search_generation_.load()) {
+          auto& nav = window->files_;
+          if (window->actions_mode_) { nav.loading = false; return; }
+          if (!more && nav.pinned && nav.active()) {
+            nav.dirty = true;
+            window->SearchAsync(std::wstring(window->QueryBox().Text()), true);
+            return;
+          }
+          if (!more && nav.stage_refresh(page)) {
+            nav.loading = false;
+            window->revision_timer_.Interval(std::chrono::milliseconds{100});
+            window->revision_timer_.Start();
+            return;
+          }
+          auto started = fulcrum::files::Clock::now();
+          if (more && nav.wanted == -2)
+            nav.wanted = nav.position(window->ResultsList().SelectedIndex());
+          nav.page = page;
           auto hint = t("navigationHint");
           for (auto& row : rows) {
             if (row.kind != "File") continue;
@@ -2246,8 +2336,24 @@ winrt::fire_and_forget MainWindow::SearchAsync(std::wstring const& query) {
             row.hint.clear();
             break;
           }
+          window->file_hint_ = hint;
           window->HintBar().Text(hint);
           window->ApplyResults(std::move(rows));
+          if (nav.active()) {
+            int next = nav.resolve(static_cast<int>(window->rows_.size()));
+            if (next >= 0) {
+              window->file_scroll_after_ = started + std::chrono::milliseconds{80};
+              window->ResultsList().SelectedIndex(next);
+              window->ResultsList().ScrollIntoView(window->ResultsList().SelectedItem());
+            }
+            window->UpdateFilePosition();
+            if (nav.page.busy || nav.wanted != -2 || (!nav.pinned && nav.dirty)) {
+              window->revision_timer_.Interval(std::chrono::milliseconds{nav.page.busy || nav.wanted != -2 ? 100 : 350});
+              window->revision_timer_.Start();
+            }
+            nav.page.report(started);
+          }
+          nav.loading = false;
           if (is_acceptance_run() &&
               launcher::file_query(std::wstring(window->QueryBox().Text()))) {
             ::SetPropW(window->WindowHandle(), L"Fulcrum.Acceptance.FileReply",
@@ -2264,6 +2370,7 @@ winrt::fire_and_forget MainWindow::SearchAsync(std::wstring const& query) {
         window->search_in_flight_generation_.compare_exchange_strong(
             expected, 0);
         if (generation != window->search_generation_.load()) return;
+        window->files_.loading = false;
         window->HintBar().Text(t("navigationHint"));
         window->SetStatusError(to_wide(message));
         if (!window->startup_presented_) {
@@ -2338,40 +2445,67 @@ void MainWindow::ApplyResults(std::vector<rivet_app::ResultRow> rows,
       selected_arg = rows_[static_cast<std::size_t>(previous)].arg;
     }
   }
-  rows_ = std::move(rows);
-  auto items = ResultsList().Items();
-  items.Clear();
-  enter_chips_.clear();
-  selection_rings_.clear();
-  auto const sensitive_label = t("sensitiveBadge");  // t() already returns wstring
-  for (auto const& row : rows_) {
-    auto content = build_row_content(row, ResultsList().ActualTheme(),
-                                     sensitive_label);
-    enter_chips_.push_back(content.enter_chip);
-    selection_rings_.push_back(content.selection_ring);
-    winrt::Microsoft::UI::Xaml::Controls::ListViewItem item;
-    item.Content(content.root);
-    if (actions) {
-      // Actions layer: selection reads as the neutral hover plus the
-      // 1.5px inset accent-text ring, not the amber fill — "which layer
-      // am I in" is visible, not read. ThemeResource resolves through
-      // the element's own resources first, so per-item overrides swap
-      // the selection brushes for this container only.
-      namespace wum = winrt::Microsoft::UI::Xaml::Media;
-      auto const hover = wum::SolidColorBrush{
-          hover_color(ResultsList().ActualTheme())};
-      auto const transparent = wum::SolidColorBrush{
-          winrt::Windows::UI::Color{0x00, 0, 0, 0}};
-      item.Resources().Insert(
-          winrt::box_value(L"ListViewItemBackgroundSelected"), hover);
-      item.Resources().Insert(
-          winrt::box_value(L"ListViewItemBackgroundSelectedPointerOver"),
-          hover);
-      item.Resources().Insert(
-          winrt::box_value(L"ListViewItemBackgroundSelectedPressed"),
-          transparent);
+  // Rebind the two text fields without recreating 64 grids, icons and
+  // selection adornments at every boundary. Other row kinds keep their
+  // specialized layouts.
+  bool const reuse = !actions && files_.active() && rows.size() == rows_.size() &&
+      rows.size() == file_titles_.size() &&
+      std::equal(rows.begin(), rows.end(), rows_.begin(), [](auto const& a, auto const& b) {
+        return a.id == "file.open" && b.id == a.id && a.badge == b.badge;
+      });
+  if (reuse) {
+    auto theme = ResultsList().ActualTheme();
+    for (std::size_t i = 0; i < rows.size(); ++i) {
+      if (rows_[i].title != rows[i].title || rows_[i].meta != rows[i].meta) {
+        file_titles_[i].Inlines().Clear();
+        fill_highlighted(file_titles_[i], to_wide(rows[i].title), meta_ranges(rows[i].meta, 't'), theme);
+      }
+      if (rows_[i].arg != rows[i].arg || rows_[i].meta != rows[i].meta) {
+        file_paths_[i].Inlines().Clear();
+        fill_highlighted(file_paths_[i], to_wide(rows[i].subtitle), meta_ranges(rows[i].meta, 's'), theme);
+      }
     }
-    items.Append(item);
+    rows_ = std::move(rows);
+  } else {
+    rows_ = std::move(rows);
+    auto items = ResultsList().Items();
+    file_titles_.clear();
+    file_paths_.clear();
+    items.Clear();
+    enter_chips_.clear();
+    selection_rings_.clear();
+    auto const sensitive_label = t("sensitiveBadge");  // t() already returns wstring
+    for (auto const& row : rows_) {
+      auto content = build_row_content(row, ResultsList().ActualTheme(),
+                                       sensitive_label);
+      file_titles_.push_back(content.title);
+      file_paths_.push_back(content.subtitle);
+      enter_chips_.push_back(content.enter_chip);
+      selection_rings_.push_back(content.selection_ring);
+      winrt::Microsoft::UI::Xaml::Controls::ListViewItem item;
+      item.Content(content.root);
+      if (actions) {
+        // Actions layer: selection reads as the neutral hover plus the
+        // 1.5px inset accent-text ring, not the amber fill — "which layer
+        // am I in" is visible, not read. ThemeResource resolves through
+        // the element's own resources first, so per-item overrides swap
+        // the selection brushes for this container only.
+        namespace wum = winrt::Microsoft::UI::Xaml::Media;
+        auto const hover = wum::SolidColorBrush{
+            hover_color(ResultsList().ActualTheme())};
+        auto const transparent = wum::SolidColorBrush{
+            winrt::Windows::UI::Color{0x00, 0, 0, 0}};
+        item.Resources().Insert(
+            winrt::box_value(L"ListViewItemBackgroundSelected"), hover);
+        item.Resources().Insert(
+            winrt::box_value(L"ListViewItemBackgroundSelectedPointerOver"),
+            hover);
+        item.Resources().Insert(
+            winrt::box_value(L"ListViewItemBackgroundSelectedPressed"),
+            transparent);
+      }
+      items.Append(item);
+    }
   }
   if (!rows_.empty()) {
     auto preserved = -1;
@@ -2384,7 +2518,7 @@ void MainWindow::ApplyResults(std::vector<rivet_app::ResultRow> rows,
       }
     }
     ResultsList().SelectedIndex(preserved >= 0 ? preserved : 0);
-    if (preserved > 0) {
+    if (preserved > 0 && (!files_.active() || files_.wanted == -2)) {
       ResultsList().ScrollIntoView(ResultsList().SelectedItem());
     }
   } else {
@@ -2493,12 +2627,39 @@ void MainWindow::UpdatePanelHeight() {
   // updates never resize the visible launcher.
 }
 
+void MainWindow::UpdateFilePosition() {
+  if (!files_.active() || actions_mode_) return;
+  auto label = files_.label(ResultsList().SelectedIndex());
+  if (!label.empty()) HintBar().Text(to_wide(label) + L"   " + file_hint_);
+}
+
 void MainWindow::MoveSelection(int delta) {
   auto const count = static_cast<int>(rows_.size());
   if (count == 0) {
     return;
   }
   auto const current = ResultsList().SelectedIndex();
+  if (files_.active() && !actions_mode_ && files_.page.count) {
+    auto start = fulcrum::files::Clock::now();
+    file_scroll_after_ = start + std::chrono::milliseconds{80};
+    files_.move(current, delta);
+    int next = files_.resolve(count);
+    if (next >= 0) {
+      ResultsList().SelectedIndex(next);
+      ResultsList().ScrollIntoView(ResultsList().SelectedItem());
+    }
+    if (next >= 0) files_.page.report(start, "move");
+    // Home navigates the current snapshot immediately. Only refresh
+    // once the user has paused at the top.
+    if (!files_.pinned && files_.dirty) {
+      revision_timer_.Interval(std::chrono::milliseconds{350});
+      revision_timer_.Start();
+    }
+    if (!files_.loading && (next < 0 || files_.near_edge(next, count))) {
+      SearchAsync(std::wstring(QueryBox().Text()), true);
+    }
+    return;
+  }
   auto const next = std::clamp(current + delta, 0, count - 1);
   ResultsList().SelectedIndex(next);
   ResultsList().ScrollIntoView(ResultsList().SelectedItem());
@@ -2533,6 +2694,8 @@ void MainWindow::ShowActionsForSelection() {
           ++window->search_generation_;
           window->query_timer_.Stop();
           window->revision_timer_.Stop();
+          window->files_.loading = false;
+          window->files_.wanted = -2;
           window->ApplyActions(std::move(actions), row);
           if (window->rows_.empty()) {
             window->SetStatusError(t("noSecondaryActions"));
@@ -2551,6 +2714,8 @@ void MainWindow::ShowActionsForSelection() {
 }
 
 void MainWindow::CloseActions() {
+  // Only the empty-actions notice belongs to this dismissed menu.
+  if (last_status_ == t("noSecondaryActions")) SetStatusOk(t("readyStatus"));
   // Esc restores the originating row by item id — never the first row;
   // a row filtered away falls back to the primary action.
   pending_restore_id_ = actions_parent_id_;
@@ -2562,6 +2727,9 @@ void MainWindow::CloseActions() {
   ActionsModebar().Visibility(
       winrt::Microsoft::UI::Xaml::Visibility::Collapsed);
   HintBar().Text(t("navigationHint"));
+  UpdateFilePosition();
+  if (files_.active() && files_.page.busy)
+    SearchAsync(std::wstring(QueryBox().Text()), true);
   QueryBox().Focus(winrt::Microsoft::UI::Xaml::FocusState::Programmatic);
 }
 
@@ -2575,14 +2743,6 @@ void MainWindow::RunSelected() {
 }
 
 void MainWindow::RunCommand(rivet_app::ResultRow row, std::string query) {
-  if (row.id == "file.page") {
-    // The backend supplies the complete next query, including the filename.
-    auto const text = to_wide(row.arg);
-    QueryBox().Text(text);
-    QueryBox().SelectionStart(static_cast<int>(text.size()));
-    QueryBox().Focus(winrt::Microsoft::UI::Xaml::FocusState::Programmatic);
-    return;
-  }
   // Update-flow parity with macOS: all three update rows open the dedicated
   // update window (check first; download/install happen there). The launcher
   // never drives an update transfer from a row press.
@@ -2612,7 +2772,7 @@ void MainWindow::RunCommand(rivet_app::ResultRow row, std::string query) {
   std::thread([weak, api, dispatcher, row, query, epoch]() mutable {
     try {
       auto fresh_row = row;
-      if (!query.empty()) {
+      if (!query.empty() && row.id != "file.open") {
         auto const fresh_rows = api->search(query).get();
         for (auto const& cells : fresh_rows) {
           rivet_app::ResultRow const candidate = rivet_app::ResultRow::from(cells);

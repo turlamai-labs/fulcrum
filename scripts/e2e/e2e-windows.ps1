@@ -97,6 +97,20 @@ function Find-ById {
     $Root.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $condition)
 }
 
+function Save-TestWindow($bounds, $name) {
+    if ($env:GITHUB_ACTIONS -eq 'true') {
+        $image = [System.Drawing.Bitmap]::new([int]$bounds.Width, [int]$bounds.Height)
+        $graphics = [System.Drawing.Graphics]::FromImage($image)
+        try {
+            $graphics.CopyFromScreen([int]$bounds.Left, [int]$bounds.Top, 0, 0, $image.Size)
+            $image.Save((Join-Path $output $name), [System.Drawing.Imaging.ImageFormat]::Png)
+        } finally {
+            $graphics.Dispose()
+            $image.Dispose()
+        }
+    }
+}
+
 function Assert-UpdateLayout($Window, $Attempt) {
     $handle = [IntPtr]::new([int64]$Window.Current.NativeWindowHandle)
     # UI Automation returns physical pixels. Read the work area in the same units.
@@ -133,17 +147,7 @@ function Assert-UpdateLayout($Window, $Attempt) {
                 throw "Update action $rect clipped or covered by text in $bounds"
             }
         }
-        if ($env:GITHUB_ACTIONS -eq 'true') {
-            $image = [System.Drawing.Bitmap]::new([int]$bounds.Width, [int]$bounds.Height)
-            $graphics = [System.Drawing.Graphics]::FromImage($image)
-            try {
-                $graphics.CopyFromScreen([int]$bounds.Left, [int]$bounds.Top, 0, 0, $image.Size)
-                $image.Save((Join-Path $output "update-$Attempt.png"), [System.Drawing.Imaging.ImageFormat]::Png)
-            } finally {
-                $graphics.Dispose()
-                $image.Dispose()
-            }
-        }
+        Save-TestWindow $bounds "update-$Attempt.png"
         if ($Attempt -eq 1) {
             # A hidden resident window retains its last frame. Disturb it before reopening.
             if (-not [FulcrumNative]::MoveWindow($handle, $work.Left, $work.Top, 360, 220, $true)) {
@@ -497,6 +501,8 @@ try {
     $fragment = "fcdup$PID"
     $duplicateName = "$fragment-source.c"
     $copyDirs = @()
+    $navPrefix = "fcnavprobe-$PID"
+    $navPaths = 0..320 | ForEach-Object { Join-Path $sourceDir ("$navPrefix-{0:000}.txt" -f $_) }
     $warmCreated = $false
     $warmPath = Join-Path $fixtureDir $warmName
     $initialPanelHeight = $window.Current.BoundingRectangle.Height
@@ -572,26 +578,67 @@ try {
         $query.SetFocus()
         [System.Windows.Forms.SendKeys]::SendWait('^a')
         [System.Windows.Forms.SendKeys]::SendWait("find $duplicateName")
-        $nextQuery = "find page:2 $duplicateName"
-        [void](Wait-Until 'exact filename results continue past the first 64' {
-            $list = Find-ById $window 'ResultsList'
-            if (-not $list) { return $false }
-            if (Find-ByNameFragment $list $nextQuery) { return $true }
-            # Realize offscreen ListView items before reading their text.
-            [System.Windows.Forms.SendKeys]::SendWait('{DOWN 10}')
-            return $false
-        } -TimeoutSeconds 75)
-        Select-FileResult (Find-ById $window 'ResultsList') $nextQuery
+        function Assert-FilePosition([int]$Position, [int]$Total = 65, [string]$Term = $duplicateName) {
+            $progress = @{ last = '' }
+            $target = if ($Position -eq 0) { "^\d+ / $Total\b" } else { "^$Position / $Total\b" }
+            [void](Wait-Until "position $Position / $Total with original query" {
+                $hint = Find-ById $window 'HintBar'
+                if (-not $hint) { return $false }
+                $label = $hint.Current.Name
+                $original = $query.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -eq "find $Term"
+                # These fixtures stay unchanged through all jumps. A refresh
+                # must never replace the full list with just its first batch.
+                if ($Position -gt 0 -and $original -and $label -match '^\d+ / (\d+)' -and
+                    [int]$Matches[1] -ne $Total) {
+                    throw "Visible total regressed from $Total to $label"
+                }
+                if ($progress.last -ne $label) {
+                    $progress.last = $label
+                    Write-Host "e2e: position '$label' original=$original"
+                }
+                $original -and $label -match $target
+            } -TimeoutSeconds 75)
+        }
+        # A refinement can preserve a selected path on another drive.
+        # Wait for the full set before moving to a known starting position.
+        Assert-FilePosition 0
+        [System.Windows.Forms.SendKeys]::SendWait('{HOME}')
+        Assert-FilePosition 1
+        [System.Windows.Forms.SendKeys]::SendWait('{PGDN}')
+        Assert-FilePosition 9
+        [System.Windows.Forms.SendKeys]::SendWait('{PGDN 7}')
+        Assert-FilePosition 65
+        [void](Wait-Until 'last exact path visible' {
+            Find-ByNameFragment (Find-ById $window 'ResultsList') 'peer-copy-64'
+        })
+        [System.Windows.Forms.SendKeys]::SendWait('{PGUP}')
+        Assert-FilePosition 57
+        [System.Windows.Forms.SendKeys]::SendWait('{HOME}')
+        Assert-FilePosition 1
+        [System.Windows.Forms.SendKeys]::SendWait('{END}')
+        Assert-FilePosition 65
+        Write-Output 'e2e: continuous 65 matches, original query, both directions and endpoints'
+        foreach ($path in $navPaths) { [System.IO.File]::WriteAllText($path, 'sample') }
         $query.SetFocus()
-        [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
-        [void](Wait-Until 'the last exact match is reachable from the launcher' {
-            $pattern = $query.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
-            $list = Find-ById $window 'ResultsList'
-            ([System.Windows.Automation.ValuePattern]$pattern).Current.Value -eq $nextQuery -and
-                $list -and (Find-ByNameFragment $list "peer-copy-64") -and
-                (Find-ByNameFragment $list "find $duplicateName")
-        } -TimeoutSeconds 30)
-        Write-Output 'e2e: navigated to the 65th exact filename result'
+        [System.Windows.Forms.SendKeys]::SendWait('^a')
+        [System.Windows.Forms.SendKeys]::SendWait("find $navPrefix")
+        Assert-FilePosition 0 321 $navPrefix
+        [System.Windows.Forms.SendKeys]::SendWait('{HOME}')
+        Assert-FilePosition 1 321 $navPrefix
+        [System.Windows.Forms.SendKeys]::SendWait('{PGDN 32}')
+        Assert-FilePosition 257 321 $navPrefix
+        Start-Sleep -Milliseconds 200
+        if ((Find-ById $window 'StatusText').Current.Name -eq 'No secondary actions for this result') {
+            throw 'An empty actions notice survived Escape into file browsing'
+        }
+        Save-TestWindow $window.Current.BoundingRectangle 'find-257.png'
+        foreach ($iteration in 1..10) {
+            [System.Windows.Forms.SendKeys]::SendWait('{END}')
+            Assert-FilePosition 321 321 $navPrefix
+            [System.Windows.Forms.SendKeys]::SendWait('{HOME}')
+            Assert-FilePosition 1 321 $navPrefix
+        }
+        Write-Output 'e2e: continuous 321 matches with unchanged query'
         Set-Content -LiteralPath $fixturePath -Value 'packaged search fixture' -Encoding utf8
         $query.SetFocus()
         [System.Windows.Forms.SendKeys]::SendWait('^a')
@@ -675,6 +722,7 @@ try {
         Save-AccessibilitySnapshot $window (Join-Path $output 'file-search-failure-accessibility.json')
         throw
     } finally {
+        foreach ($path in $navPaths) { [System.IO.File]::Delete($path) }
         Remove-Item -LiteralPath $sourcePath -Force -ErrorAction SilentlyContinue
         Remove-Item -LiteralPath (Join-Path $sourceDir $duplicateName) -Force -ErrorAction SilentlyContinue
         foreach ($copyDir in $copyDirs) {
@@ -1306,6 +1354,7 @@ try {
     if ((Get-Content -LiteralPath (Join-Path $data 'v3-hit') -Raw) -ne 'V3') {
         throw 'No resident V3 candidate during WinUI acceptance'
     }
+    Get-Content (Join-Path $data 'navigation.tsv') | ForEach-Object { Write-Output "file-nav $_" }
     Write-Output 'e2e: WinUI query returned a resident V3 candidate'
     [ordered]@{
         platform = 'windows'
@@ -1324,8 +1373,8 @@ try {
         warmFileRoot = $warmRoot
         homeFileRoot = [System.IO.Path]::GetPathRoot($fixtureDir)
         screenCount = $screenCount
-        actions = @('blur:external-focus','escape:external','hotkey:same-window-resume','escape:actions-query-hide','settings:persist-180-1-0','session:timed-root','session:immediate-root','set:QueryBox=12*12','typed-find:Downloads-file','open-file:foreground-and-repeat','frame:steady-height','press:Enter','about:while-launcher-hidden','about:close-and-reopen','settings:six-native-tabs-and-workflow-editor','settings:commands-editor','command:tile-and-clear','settings:local-login-registry-roundtrip','launch:background-secondary','launch:secondary','quit:acceptance-tray-path','launch:again','resident:65s-hotkey-and-clipboard','msi-rm:query-and-end-session')
-        assertions = @('no blank startup XAML frame','packaged WinUI window activated','QueryBox exposed through UI Automation','query crossed RVT1 into the embedded backend','native result list contains 144','typed find returns a real Downloads file row from the packaged Windows host','native file open and repeated activation bring the associated application to the foreground','window frame does not change height between calculator and file search','run-action emitted 144 to the native clipboard','tray About is a visible independent versioned window even while the launcher remains hidden','About can close and reopen without exiting the resident app','six native Settings destinations and visible Commands editor','independent update window centers on open and reopen, long errors scroll above visible actions, Close hides without quitting','native Start at login toggles HKCU Run and restores its prior value','login startup does not summon resident launcher','secondary exited without a phantom process','secondary summons primary','QuitApplication terminated primary normally','relaunch obtained same lease and painted the ready window','Restart Manager shutdown closes the hidden resident process normally')
+        actions = @('blur:external-focus','escape:external','hotkey:same-window-resume','escape:actions-query-hide','settings:persist-180-1-0','session:timed-root','session:immediate-root','set:QueryBox=12*12','typed-find:Downloads-file','find:65-identical-names','find:321-page-home-end','open-file:foreground-and-repeat','frame:steady-height','press:Enter','about:while-launcher-hidden','about:close-and-reopen','settings:six-native-tabs-and-workflow-editor','settings:commands-editor','command:tile-and-clear','settings:local-login-registry-roundtrip','launch:background-secondary','launch:secondary','quit:acceptance-tray-path','launch:again','resident:65s-hotkey-and-clipboard','msi-rm:query-and-end-session')
+        assertions = @('no blank startup XAML frame','packaged WinUI window activated','QueryBox exposed through UI Automation','query crossed RVT1 into the embedded backend','native result list contains 144','original find query retained at 257 of 321 and across 10 endpoint round trips','typed find returns a real Downloads file row from the packaged Windows host','native file open and repeated activation bring the associated application to the foreground','window frame does not change height between calculator and file search','run-action emitted 144 to the native clipboard','tray About is a visible independent versioned window even while the launcher remains hidden','About can close and reopen without exiting the resident app','six native Settings destinations and visible Commands editor','independent update window centers on open and reopen, long errors scroll above visible actions, Close hides without quitting','native Start at login toggles HKCU Run and restores its prior value','login startup does not summon resident launcher','secondary exited without a phantom process','secondary summons primary','QuitApplication terminated primary normally','relaunch obtained same lease and painted the ready window','Restart Manager shutdown closes the hidden resident process normally')
     } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $output 'interaction-trace.json') -Encoding utf8
 } finally {
     foreach ($fixture in $coldRoots) {

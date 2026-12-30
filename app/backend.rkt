@@ -30,6 +30,7 @@
          "core/bindings.rkt"
          "core/clipboard.rkt"
          "core/engine.rkt"
+         "core/file-window.rkt"
          "core/files.rkt"
          "core/file-catalog.rkt"
          (only-in "core/file-search-segments.rkt" current-segment-observer)
@@ -1253,6 +1254,12 @@
     (with-handlers ([exn:fail:filesystem? void])
       (display-to-file "V3" v3-evidence #:exists 'error))))
 
+(define launcher-browser (make-file-browser))
+
+(define-rpc (file-window [query String] [token String] [target Int64] : (List (List String)))
+  (parameterize ([current-segment-observer (if v3-evidence record-v3-hit! void)])
+    (browse-files! launcher-browser (engine!) query token target)))
+
 (define-rpc (search [query String] : (List (List String)))
   (define engine (engine!))
   (if (explicit-find? query)
@@ -2092,6 +2099,7 @@
     void
     (lambda () (serve-fds in-fd out-fd))
     (lambda ()
+      (close-file-browser! launcher-browser)
       (thread-wait warmup)
       (engine-stop! engine)
       (ai-session-close! ai-service))))

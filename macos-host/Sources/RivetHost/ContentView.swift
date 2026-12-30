@@ -530,6 +530,9 @@ struct LauncherView: View {
                         .padding(.vertical, 8)
                     }
                     .scrollIndicators(.hidden)
+                    .onChange(of: model.fileBase) { _, _ in
+                        if let id = model.selection { proxy.scrollTo(id, anchor: .center) }
+                    }
                     .onChange(of: model.selection) { _, newValue in
                         if let newValue {
                             proxy.scrollTo(newValue, anchor: .center)
@@ -562,7 +565,7 @@ struct LauncherView: View {
                     .foregroundStyle(.secondary)
                     .textSelection(.enabled)
                 Spacer()
-                Text(model.status)
+                Text(model.browsingFiles ? model.filePosition : model.status)
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(.tertiary)
                     .multilineTextAlignment(.trailing)
@@ -947,22 +950,31 @@ final class LauncherModel: ObservableObject {
     /// The backend bumped search-revision (FPP2 daemon push): refresh the
     /// on-screen rows for the current query, debounced.
     func refreshForRevision() {
-        searchTask?.cancel()
-        searchTask = Task { [weak self] in
+        if Self.isFind(query) {
+            fileDirty = true
+            scheduleFileRefresh()
+            return
+        }
+        // Revisions must not cancel the user's edit or keep restarting
+        // its debounce. Coalesce notifications while a refresh is queued.
+        guard refreshTask == nil, !showingActions else { return }
+        let generation = searchGeneration
+        let text = query
+        refreshTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 250_000_000)
-            guard !Task.isCancelled else { return }
-            guard let self, let api = self.api else { return }
-            let text = self.query
+            guard !Task.isCancelled, let self else { return }
+            self.refreshTask = nil
+            guard let api = self.api, generation == self.searchGeneration,
+                  text == self.query, !self.showingActions else { return }
             do {
                 let result = try await api.search(text)
-                await MainActor.run { [weak self] in
-                    guard let self else { return }
-                    guard text == self.query else { return }
-                    self.rows = result
-                    self.selection = result.first?.rowId
-                }
+                guard generation == self.searchGeneration, text == self.query,
+                      !self.showingActions else { return }
+                let selected = self.selection
+                self.rows = result
+                self.selection = result.first(where: { $0.rowId == selected })?.rowId ?? result.first?.rowId
             } catch {
-                // A failed refresh is silent: the stale rows stay.
+                // A failed refresh leaves the visible answer in place.
             }
         }
     }
@@ -976,7 +988,168 @@ final class LauncherModel: ObservableObject {
         selection = row.rowId
     }
 
+    // A cursor represents one ordered snapshot. Keep the input editable and
+    // the displayed path stable when an overlapping window arrives.
+    private var fileCursor = ""
+    private var stagedCursor = ""
+    private var refreshTask: Task<Void, Never>?
+    private var fileCount = 0
+    private var fileBusy = false
+    private var filePinned = false
+    private var fileDirty = false
+    private var fileLoading = false
+    private var fileTarget: Int?
+    private var wheelDelta: CGFloat = 0
+    @Published var fileBase = 0
+    @Published var fileTotal = ""
+    var browsingFiles: Bool { !showingActions && !fileCursor.isEmpty && fileCount > 0 }
+    private var fileIndex: Int { rows.firstIndex { $0.rowId == selection } ?? 0 }
+    var filePosition: String { "\(fileBase + fileIndex + 1) / \(fileTotal)" }
+
+    private static func isFind(_ text: String) -> Bool {
+        text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().hasPrefix("find ")
+    }
+
+    private func measure(_ kind: String, _ start: Double, backend: Int = 0, rpc: Int = 0) {
+        let elapsed = Int((ProcessInfo.processInfo.systemUptime - start) * 1_000_000)
+        guard ProcessInfo.processInfo.environment["FULCRUM_V3_EVIDENCE"] == "1",
+              let path = ProcessInfo.processInfo.environment["FULCRUM_DATA_DIR"] else { return }
+        let url = URL(fileURLWithPath: path).appendingPathComponent("navigation.tsv")
+        let line = Data("\(kind)\t\(fileBase)\t\(backend)\t\(rpc)\t\(elapsed)\n".utf8)
+        if let handle = try? FileHandle(forWritingTo: url) {
+            defer { try? handle.close() }
+            try? handle.seekToEnd()
+            try? handle.write(contentsOf: line)
+        } else { try? line.write(to: url) }
+    }
+
+    func scrollFiles(_ event: NSEvent) {
+        wheelDelta -= event.hasPreciseScrollingDeltas ? event.scrollingDeltaY / 44 : event.scrollingDeltaY * 3
+        let steps = Int(wheelDelta)
+        wheelDelta -= CGFloat(steps)
+        if steps != 0 { moveSelection(steps) }
+    }
+
+    private func scheduleFileRefresh() {
+        guard refreshTask == nil, !filePinned, !showingActions else { return }
+        refreshTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            guard !Task.isCancelled, let self else { return }
+            self.refreshTask = nil
+            guard !self.filePinned, !self.showingActions, Self.isFind(self.query) else { return }
+            if self.fileLoading || self.fileBusy {
+                self.scheduleFileRefresh()
+                return
+            }
+            if self.stagedCursor.isEmpty { self.fileDirty = false }
+            self.loadFiles(self.query, fresh: true)
+        }
+    }
+
+    func jumpFile(tail: Bool) {
+        filePinned = tail
+        fileTarget = tail ? -1 : 0
+        advanceFiles()
+        if !tail && fileDirty { scheduleFileRefresh() }
+    }
+
+    @discardableResult
+    private func resolveTarget() -> Bool {
+        guard let desired = fileTarget, fileCount > 0 else { return false }
+        let index = (desired < 0 ? fileCount - 1 : min(desired, fileCount - 1)) - fileBase
+        guard rows.indices.contains(index) else { return false }
+        selection = rows[index].rowId
+        if !fileBusy || (desired >= 0 && desired < fileCount) { fileTarget = nil }
+        return true
+    }
+
+    private func advanceFiles() {
+        let started = ProcessInfo.processInfo.systemUptime
+        if !stagedCursor.isEmpty {
+            stagedCursor = ""
+            fileDirty = true
+        }
+        let local = resolveTarget()
+        if local { measure("move", started) }
+        let index = fileIndex
+        if !fileLoading && (!local || (index < 12 && fileBase > 0) ||
+                (index >= rows.count - 12 && fileBase + rows.count < fileCount)) {
+            loadFiles(query)
+        }
+    }
+
+    private func loadFiles(_ text: String, fresh: Bool = false, delay: UInt64 = 0,
+                           restore: String? = nil) {
+        guard let api, ready else { return }
+        searchGeneration += 1
+        let generation = searchGeneration
+        searchTask?.cancel()
+        fileLoading = true
+        searchTask = Task { [weak self] in
+            do {
+                if delay > 0 { try await Task.sleep(nanoseconds: delay) }
+                guard let self, !Task.isCancelled, text == self.query, !self.showingActions else { return }
+                let cursor = fresh ? self.stagedCursor : self.fileCursor
+                let target = self.fileTarget ?? (self.fileBase + self.fileIndex)
+                let started = ProcessInfo.processInfo.systemUptime
+                let wire = try await api.generated.file_window(query: text, token: cursor,
+                                                               target: Int64(target))
+                guard !Task.isCancelled, generation == self.searchGeneration,
+                      self.query == text, !self.showingActions else { return }
+                self.fileLoading = false
+                if fresh && self.filePinned && !self.fileCursor.isEmpty {
+                    self.fileDirty = true
+                    self.loadFiles(text)
+                    return
+                }
+                let paint = ProcessInfo.processInfo.systemUptime
+                guard let h = wire.first, h.count == 6, h[0] == "file.window",
+                      let base = Int(h[2]), let count = Int(h[3]) else { return }
+                if fresh {
+                    if h[4] == "busy" && count < self.fileCount {
+                        self.stagedCursor = h[1]
+                        self.scheduleFileRefresh()
+                        return
+                    }
+                    self.stagedCursor = ""
+                }
+                let kept = restore ?? self.selection
+                if !fresh && restore == nil && self.fileTarget == nil && self.fileCount > 0 {
+                    self.fileTarget = self.fileBase + self.fileIndex
+                }
+                self.fileCursor = h[1]
+                self.fileBase = base
+                self.fileCount = count
+                self.fileBusy = h[4] == "busy"
+                self.fileTotal = h[3] + (self.fileBusy ? "+" : h[4] == "error" ? " !" : "")
+                let answer = wire.dropFirst().compactMap { ResultRow.from($0) }
+                if self.rows != answer { self.rows = answer }
+                if !self.resolveTarget() {
+                    self.selection = answer.first(where: { $0.rowId == kept })?.rowId ?? answer.first?.rowId
+                }
+                if !self.fileBusy && count == 0 { self.fileTarget = nil }
+                let backend = Int(h[5]) ?? 0
+                self.measure("load", paint, backend: backend,
+                             rpc: max(0, Int((paint - started) * 1_000_000) - backend))
+                if self.fileBusy || self.fileTarget != nil {
+                    self.loadFiles(text, delay: self.fileTarget == nil ? 120_000_000 : 15_000_000)
+                }
+            } catch {
+                guard !Task.isCancelled, let self, generation == self.searchGeneration else { return }
+                self.fileLoading = false
+                self.status = "Search error: \(error)"
+            }
+        }
+    }
+
     func moveSelection(_ delta: Int) {
+        if browsingFiles {
+            filePinned = true
+            let current = fileTarget ?? (fileBase + fileIndex)
+            fileTarget = max(0, (current < 0 ? fileCount - 1 : current) + delta)
+            advanceFiles()
+            return
+        }
         guard !rows.isEmpty else { return }
         let ids = rows.map(\.rowId)
         let current = selection.flatMap { ids.firstIndex(of: $0) } ?? 0
@@ -1002,6 +1175,7 @@ final class LauncherModel: ObservableObject {
                     // A delayed search must not replace this menu after it opens.
                     self.searchGeneration += 1
                     self.searchTask?.cancel()
+                    if self.browsingFiles { self.fileTarget = self.fileBase + self.fileIndex }
                     self.rows = actions
                     self.selection = actions.first?.rowId
                     self.showingActions = true
@@ -1046,12 +1220,17 @@ final class LauncherModel: ObservableObject {
         let restore = actionParent?.rowId
         showingActions = false
         actionParent = nil
-        searchChanged(query, restore: restore)
+        if !fileCursor.isEmpty {
+            loadFiles(query, restore: restore)
+        } else {
+            searchChanged(query, restore: restore)
+        }
     }
 
     func runSelected() {
         guard let selection,
               let row = rows.first(where: { $0.rowId == selection }) else { return }
+        if browsingFiles && row.id == "file.open" { run(row); return }
         // Fast typing outruns async result repaints: the displayed rows can
         // be one generation behind the query box (a `!g vflash 刷写` entered
         // mid-repaint would open the search for an earlier tail). Re-run the
@@ -1180,6 +1359,23 @@ final class LauncherModel: ObservableObject {
 
     private func searchChanged(_ text: String, restore: String? = nil) {
         guard let api, ready else { return }
+        refreshTask?.cancel()
+        refreshTask = nil
+        stagedCursor = ""
+        fileBusy = false
+        fileCursor = ""
+        fileCount = 0
+        fileTotal = ""
+        fileBase = 0
+        fileTarget = nil
+        fileDirty = false
+        filePinned = false
+        fileLoading = false
+        wheelDelta = 0
+        if Self.isFind(text) {
+            loadFiles(text, fresh: true, delay: 60_000_000, restore: restore)
+            return
+        }
         searchGeneration += 1
         let generation = searchGeneration
         searchTask?.cancel()
