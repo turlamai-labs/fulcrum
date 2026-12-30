@@ -1,5 +1,5 @@
 #lang racket/base
-(require rackunit racket/file racket/list racket/string
+(require db rackunit racket/file racket/list racket/string
          "../app/core/engine.rkt" "../app/core/file-index.rkt"
          "../app/core/file-window.rkt")
 
@@ -49,7 +49,22 @@
              [(equal? text "main.c") copies]
              [else (append copies (fixtures "maintain.c" 23))]))
      (check-equal? (drain text first) (sort (map cdr expected) string<?) text))
+   ;; A waiting catalog writer must yield to the reader and lock owner.
+   (define lock (sqlite3-connect #:database db #:mode 'read/write))
+   (query-exec lock "BEGIN IMMEDIATE")
+   (define started (current-inexact-monotonic-milliseconds))
+   (define wrote? #f)
+   (define writer
+     (thread (lambda ()
+               (set! wrote? (file-index-upsert-hits! db '(("probe" . "/project/probe")))))))
+   (sleep 0.07)
+   (define elapsed (- (current-inexact-monotonic-milliseconds) started))
    (define first (complete "main.c"))
+   (query-exec lock "COMMIT")
+   (disconnect lock)
+   (thread-wait writer)
+   (check-true wrote?)
+   (check-true (< elapsed 900) "index contention stalled the scheduler")
    (file-index-remove-paths! db (list (cdar copies)))
    (file-index-upsert-hits! db (list (cons "main.c" "/000/main.c")))
    (check-equal? (drain "main.c" first) (sort (map cdr copies) string<?))

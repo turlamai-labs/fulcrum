@@ -76,7 +76,6 @@
       (when (file-exists? candidate) (delete-file candidate)))))
 
 (define (initialize! connection)
-  (query-exec connection "PRAGMA busy_timeout = 1000")
   (query-exec connection "PRAGMA journal_mode = WAL")
   (query-exec connection "PRAGMA synchronous = NORMAL")
   ;; Memory-map the database for read-heavy scans. The SQLite bundled
@@ -163,10 +162,17 @@
     "WHEN OLD.path <> NEW.path OR OLD.name <> NEW.name "
     "BEGIN DELETE FROM file_pinyin WHERE path=OLD.path; END")))
 
+;; SQLite's native busy handler blocks the Racket scheduler, including
+;; the thread that could release the lock. Retry in the driver instead.
+(define (open-index path mode)
+  (sqlite3-connect #:database path #:mode mode
+                   #:busy-retry-delay 0.01
+                   #:busy-retry-limit (if (eq? mode 'create) 500 100)))
+
 (define (connect path)
   (define parent (path-only path))
   (when parent (make-directory* parent))
-  (define connection (sqlite3-connect #:database path #:mode 'create))
+  (define connection (open-index path 'create))
   (with-handlers ([exn:fail?
                    (lambda (exn)
                      (disconnect connection)
@@ -211,11 +217,10 @@
     (and (file-exists? path)
          (with-handlers ([exn:fail? (lambda (_) #f)])
            (define connection
-             (sqlite3-connect #:database path #:mode 'read-only))
+             (open-index path 'read-only))
            (dynamic-wind
              void
              (lambda ()
-               (query-exec connection "PRAGMA busy_timeout = 1000")
                (query-exec connection "PRAGMA mmap_size = 300000000")
                (and (= (query-value connection "PRAGMA user_version")
                        schema-version)
@@ -230,11 +235,10 @@
 ;; A single SELECT cursor observes one SQLite read snapshot. The callback
 ;; must not retain the sequence or use it from another thread.
 (define (call-with-file-index-paths path consume)
-  (define connection (sqlite3-connect #:database path #:mode 'read-only))
+  (define connection (open-index path 'read-only))
   (dynamic-wind
     void
     (lambda ()
-      (query-exec connection "PRAGMA busy_timeout = 1000")
       (unless (= (query-value connection "PRAGMA user_version") schema-version)
         (raise-user-error 'call-with-file-index-paths "unsupported catalog schema"))
       (consume (in-query connection "SELECT path FROM files ORDER BY path")))

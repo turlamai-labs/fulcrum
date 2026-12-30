@@ -97,6 +97,20 @@ function Find-ById {
     $Root.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $condition)
 }
 
+function Save-TestWindow($bounds, $name) {
+    if ($env:GITHUB_ACTIONS -eq 'true') {
+        $image = [System.Drawing.Bitmap]::new([int]$bounds.Width, [int]$bounds.Height)
+        $graphics = [System.Drawing.Graphics]::FromImage($image)
+        try {
+            $graphics.CopyFromScreen([int]$bounds.Left, [int]$bounds.Top, 0, 0, $image.Size)
+            $image.Save((Join-Path $output $name), [System.Drawing.Imaging.ImageFormat]::Png)
+        } finally {
+            $graphics.Dispose()
+            $image.Dispose()
+        }
+    }
+}
+
 function Assert-UpdateLayout($Window, $Attempt) {
     $handle = [IntPtr]::new([int64]$Window.Current.NativeWindowHandle)
     # UI Automation returns physical pixels. Read the work area in the same units.
@@ -133,17 +147,7 @@ function Assert-UpdateLayout($Window, $Attempt) {
                 throw "Update action $rect clipped or covered by text in $bounds"
             }
         }
-        if ($env:GITHUB_ACTIONS -eq 'true') {
-            $image = [System.Drawing.Bitmap]::new([int]$bounds.Width, [int]$bounds.Height)
-            $graphics = [System.Drawing.Graphics]::FromImage($image)
-            try {
-                $graphics.CopyFromScreen([int]$bounds.Left, [int]$bounds.Top, 0, 0, $image.Size)
-                $image.Save((Join-Path $output "update-$Attempt.png"), [System.Drawing.Imaging.ImageFormat]::Png)
-            } finally {
-                $graphics.Dispose()
-                $image.Dispose()
-            }
-        }
+        Save-TestWindow $bounds "update-$Attempt.png"
         if ($Attempt -eq 1) {
             # A hidden resident window retains its last frame. Disturb it before reopening.
             if (-not [FulcrumNative]::MoveWindow($handle, $work.Left, $work.Top, 360, 220, $true)) {
@@ -575,13 +579,24 @@ try {
         [System.Windows.Forms.SendKeys]::SendWait('^a')
         [System.Windows.Forms.SendKeys]::SendWait("find $duplicateName")
         function Assert-FilePosition([int]$Position, [int]$Total = 65, [string]$Term = $duplicateName) {
+            $progress = @{ last = '' }
+            $target = if ($Position -eq 0) { "^\d+ / $Total\b" } else { "^$Position / $Total\b" }
             [void](Wait-Until "position $Position / $Total with original query" {
                 $hint = Find-ById $window 'HintBar'
-                $pattern = $query.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
-                $hint -and $hint.Current.Name.StartsWith("$Position / $Total") -and
-                    ([System.Windows.Automation.ValuePattern]$pattern).Current.Value -eq "find $Term"
+                if (-not $hint) { return $false }
+                $label = $hint.Current.Name
+                $original = $query.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -eq "find $Term"
+                if ($progress.last -ne $label) {
+                    $progress.last = $label
+                    Write-Host "e2e: position '$label' original=$original"
+                }
+                $original -and $label -match $target
             } -TimeoutSeconds 75)
         }
+        # A refinement can preserve a selected path on another drive.
+        # Wait for the full set before moving to a known starting position.
+        Assert-FilePosition 0
+        [System.Windows.Forms.SendKeys]::SendWait('{HOME}')
         Assert-FilePosition 1
         [System.Windows.Forms.SendKeys]::SendWait('{PGDN}')
         Assert-FilePosition 9
@@ -601,9 +616,13 @@ try {
         $query.SetFocus()
         [System.Windows.Forms.SendKeys]::SendWait('^a')
         [System.Windows.Forms.SendKeys]::SendWait("find $navPrefix")
+        Assert-FilePosition 0 321 $navPrefix
+        [System.Windows.Forms.SendKeys]::SendWait('{HOME}')
         Assert-FilePosition 1 321 $navPrefix
         [System.Windows.Forms.SendKeys]::SendWait('{PGDN 32}')
         Assert-FilePosition 257 321 $navPrefix
+        Start-Sleep -Milliseconds 200
+        Save-TestWindow $window.Current.BoundingRectangle 'find-257.png'
         foreach ($iteration in 1..10) {
             [System.Windows.Forms.SendKeys]::SendWait('{END}')
             Assert-FilePosition 321 321 $navPrefix

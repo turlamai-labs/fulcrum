@@ -47,7 +47,6 @@
   (dynamic-wind
     void
     (lambda ()
-      (query-exec c "PRAGMA busy_timeout=1000")
       (call-with-transaction
        c
        (lambda ()
