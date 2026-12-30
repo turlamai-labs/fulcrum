@@ -221,6 +221,12 @@ do {
         for _ in 0..<count { try favoriteKey(CGKeyCode(code)) }
         try checkPosition(expected)
     }
+    for _ in 0..<10 {
+        try favoriteKey(119)
+        try checkPosition(321)
+        try favoriteKey(115)
+        try checkPosition(1)
+    }
     print("e2e: SwiftUI continuous 321 matches with unchanged query")
     try replaceText(query, with: "12*12", pid: pid)
     _ = try waitFor("calculator after favorites") { contains(window, fragment: "144") ? true : nil }

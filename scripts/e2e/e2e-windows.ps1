@@ -497,6 +497,8 @@ try {
     $fragment = "fcdup$PID"
     $duplicateName = "$fragment-source.c"
     $copyDirs = @()
+    $navPrefix = "fcnavprobe-$PID"
+    $navPaths = 0..320 | ForEach-Object { Join-Path $sourceDir ("$navPrefix-{0:000}.txt" -f $_) }
     $warmCreated = $false
     $warmPath = Join-Path $fixtureDir $warmName
     $initialPanelHeight = $window.Current.BoundingRectangle.Height
@@ -572,12 +574,12 @@ try {
         $query.SetFocus()
         [System.Windows.Forms.SendKeys]::SendWait('^a')
         [System.Windows.Forms.SendKeys]::SendWait("find $duplicateName")
-        function Assert-FilePosition([int]$Position) {
-            [void](Wait-Until "position $Position / 65 with original query" {
+        function Assert-FilePosition([int]$Position, [int]$Total = 65, [string]$Term = $duplicateName) {
+            [void](Wait-Until "position $Position / $Total with original query" {
                 $hint = Find-ById $window 'HintBar'
                 $pattern = $query.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
-                $hint -and $hint.Current.Name.StartsWith("$Position / 65") -and
-                    ([System.Windows.Automation.ValuePattern]$pattern).Current.Value -eq "find $duplicateName"
+                $hint -and $hint.Current.Name.StartsWith("$Position / $Total") -and
+                    ([System.Windows.Automation.ValuePattern]$pattern).Current.Value -eq "find $Term"
             } -TimeoutSeconds 75)
         }
         Assert-FilePosition 1
@@ -595,6 +597,20 @@ try {
         [System.Windows.Forms.SendKeys]::SendWait('{END}')
         Assert-FilePosition 65
         Write-Output 'e2e: continuous 65 matches, original query, both directions and endpoints'
+        foreach ($path in $navPaths) { [System.IO.File]::WriteAllText($path, 'sample') }
+        $query.SetFocus()
+        [System.Windows.Forms.SendKeys]::SendWait('^a')
+        [System.Windows.Forms.SendKeys]::SendWait("find $navPrefix")
+        Assert-FilePosition 1 321 $navPrefix
+        [System.Windows.Forms.SendKeys]::SendWait('{PGDN 32}')
+        Assert-FilePosition 257 321 $navPrefix
+        foreach ($iteration in 1..10) {
+            [System.Windows.Forms.SendKeys]::SendWait('{END}')
+            Assert-FilePosition 321 321 $navPrefix
+            [System.Windows.Forms.SendKeys]::SendWait('{HOME}')
+            Assert-FilePosition 1 321 $navPrefix
+        }
+        Write-Output 'e2e: continuous 321 matches with unchanged query'
         Set-Content -LiteralPath $fixturePath -Value 'packaged search fixture' -Encoding utf8
         $query.SetFocus()
         [System.Windows.Forms.SendKeys]::SendWait('^a')
@@ -678,6 +694,7 @@ try {
         Save-AccessibilitySnapshot $window (Join-Path $output 'file-search-failure-accessibility.json')
         throw
     } finally {
+        foreach ($path in $navPaths) { [System.IO.File]::Delete($path) }
         Remove-Item -LiteralPath $sourcePath -Force -ErrorAction SilentlyContinue
         Remove-Item -LiteralPath (Join-Path $sourceDir $duplicateName) -Force -ErrorAction SilentlyContinue
         foreach ($copyDir in $copyDirs) {

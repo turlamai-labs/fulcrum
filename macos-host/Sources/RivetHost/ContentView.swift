@@ -1143,6 +1143,7 @@ final class LauncherModel: ObservableObject {
                     // A delayed search must not replace this menu after it opens.
                     self.searchGeneration += 1
                     self.searchTask?.cancel()
+                    if self.browsingFiles { self.fileTarget = self.fileBase + self.fileIndex }
                     self.rows = actions
                     self.selection = actions.first?.rowId
                     self.showingActions = true

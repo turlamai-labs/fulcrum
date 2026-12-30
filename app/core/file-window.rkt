@@ -111,6 +111,8 @@
   (define started (current-inexact-monotonic-milliseconds))
   (define query (string-trim input))
   (unless (explicit-find? query) (raise-user-error 'file-window "Expected a find query"))
+  (when (eq? (engine-pref engine 'files-in-launcher) #f)
+    (close-file-browser! browser))
   (define s
     (or (for/first ([item (list (browser-current browser) (browser-previous browser))]
                     #:when (and item (equal? token (snapshot-token item))

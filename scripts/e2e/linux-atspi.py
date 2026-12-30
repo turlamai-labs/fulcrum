@@ -186,6 +186,11 @@ def main():
                                  ("Page_Up", 1, 313), ("Home", 1, 1)]:
         keys(*([key] * count))
         wait_for(f"{key} to {expected}", lambda: at_position(expected), timeout=15)
+    for _ in range(10):
+        keys("End")
+        wait_for("last file", lambda: at_position(321))
+        keys("Home")
+        wait_for("first file", lambda: at_position(1))
     print("e2e: GTK4 continuous 321 matches with unchanged query")
     # Open Settings through the real launcher command, using the same
     # Wayland seat that was already verified by the calculator test.

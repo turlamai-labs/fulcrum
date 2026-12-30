@@ -57,6 +57,8 @@
                  (sort (cons "/000/main.c" (map cdr (cdr copies))) string<?))
    (define off (make-engine #:clipboard-store #f #:snippet-store #f #:plugin-manager #f
                             #:file-index-path db #:pref-thunk (lambda (_) #f)))
+   (define active (complete "main.c"))
+   (check-equal? (cdr (browse-files! b off "find main.c" (cadar active) 300)) '())
    (check-equal? (cdr (browse-files! b off "find main.c" "" 0)) '())
    (engine-stop! off))
  (lambda () (close-file-browser! b) (engine-stop! e) (delete-directory/files dir)))

@@ -1,5 +1,9 @@
 #pragma once
 
+#ifdef _WIN32
+#include <windows.h>
+#endif
+
 #include <algorithm>
 #include <chrono>
 #include <cstdlib>
@@ -36,9 +40,19 @@ struct Page {
   void report(Clock::time_point start, char const* event = "load") const {
     // Only the isolated accessibility run writes numeric latency samples.
     auto render = micros(start);
+#ifdef _WIN32
+    wchar_t enabled[4]{};
+    if (::GetEnvironmentVariableW(L"FULCRUM_V3_EVIDENCE", enabled, 4) != 1 || enabled[0] != L'1') return;
+    auto size = ::GetEnvironmentVariableW(L"FULCRUM_DATA_DIR", nullptr, 0);
+    if (size < 2) return;
+    std::wstring dir(size, L'\0');
+    if (::GetEnvironmentVariableW(L"FULCRUM_DATA_DIR", dir.data(), size) != size-1) return;
+    dir.resize(size-1);
+#else
     if (!std::getenv("FULCRUM_V3_EVIDENCE")) return;
     auto dir = std::getenv("FULCRUM_DATA_DIR");
     if (!dir || !*dir) return;
+#endif
     std::ofstream out(std::filesystem::path(dir) / "navigation.tsv", std::ios::app);
     bool load = event[0] == 'l';
     out << event << '\t' << base << '\t' << (load ? backend_us : 0)
