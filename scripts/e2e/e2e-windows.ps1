@@ -586,6 +586,12 @@ try {
                 if (-not $hint) { return $false }
                 $label = $hint.Current.Name
                 $original = $query.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -eq "find $Term"
+                # These fixtures stay unchanged through all jumps. A refresh
+                # must never replace the full list with just its first batch.
+                if ($Position -gt 0 -and $original -and $label -match '^\d+ / (\d+)' -and
+                    [int]$Matches[1] -ne $Total) {
+                    throw "Visible total regressed from $Total to $label"
+                }
                 if ($progress.last -ne $label) {
                     $progress.last = $label
                     Write-Host "e2e: position '$label' original=$original"
@@ -622,6 +628,9 @@ try {
         [System.Windows.Forms.SendKeys]::SendWait('{PGDN 32}')
         Assert-FilePosition 257 321 $navPrefix
         Start-Sleep -Milliseconds 200
+        if ((Find-ById $window 'StatusText').Current.Name -eq 'No secondary actions for this result') {
+            throw 'An empty actions notice survived Escape into file browsing'
+        }
         Save-TestWindow $window.Current.BoundingRectangle 'find-257.png'
         foreach ($iteration in 1..10) {
             [System.Windows.Forms.SendKeys]::SendWait('{END}')
@@ -1364,8 +1373,8 @@ try {
         warmFileRoot = $warmRoot
         homeFileRoot = [System.IO.Path]::GetPathRoot($fixtureDir)
         screenCount = $screenCount
-        actions = @('blur:external-focus','escape:external','hotkey:same-window-resume','escape:actions-query-hide','settings:persist-180-1-0','session:timed-root','session:immediate-root','set:QueryBox=12*12','typed-find:Downloads-file','open-file:foreground-and-repeat','frame:steady-height','press:Enter','about:while-launcher-hidden','about:close-and-reopen','settings:six-native-tabs-and-workflow-editor','settings:commands-editor','command:tile-and-clear','settings:local-login-registry-roundtrip','launch:background-secondary','launch:secondary','quit:acceptance-tray-path','launch:again','resident:65s-hotkey-and-clipboard','msi-rm:query-and-end-session')
-        assertions = @('no blank startup XAML frame','packaged WinUI window activated','QueryBox exposed through UI Automation','query crossed RVT1 into the embedded backend','native result list contains 144','typed find returns a real Downloads file row from the packaged Windows host','native file open and repeated activation bring the associated application to the foreground','window frame does not change height between calculator and file search','run-action emitted 144 to the native clipboard','tray About is a visible independent versioned window even while the launcher remains hidden','About can close and reopen without exiting the resident app','six native Settings destinations and visible Commands editor','independent update window centers on open and reopen, long errors scroll above visible actions, Close hides without quitting','native Start at login toggles HKCU Run and restores its prior value','login startup does not summon resident launcher','secondary exited without a phantom process','secondary summons primary','QuitApplication terminated primary normally','relaunch obtained same lease and painted the ready window','Restart Manager shutdown closes the hidden resident process normally')
+        actions = @('blur:external-focus','escape:external','hotkey:same-window-resume','escape:actions-query-hide','settings:persist-180-1-0','session:timed-root','session:immediate-root','set:QueryBox=12*12','typed-find:Downloads-file','find:65-identical-names','find:321-page-home-end','open-file:foreground-and-repeat','frame:steady-height','press:Enter','about:while-launcher-hidden','about:close-and-reopen','settings:six-native-tabs-and-workflow-editor','settings:commands-editor','command:tile-and-clear','settings:local-login-registry-roundtrip','launch:background-secondary','launch:secondary','quit:acceptance-tray-path','launch:again','resident:65s-hotkey-and-clipboard','msi-rm:query-and-end-session')
+        assertions = @('no blank startup XAML frame','packaged WinUI window activated','QueryBox exposed through UI Automation','query crossed RVT1 into the embedded backend','native result list contains 144','original find query retained at 257 of 321 and across 10 endpoint round trips','typed find returns a real Downloads file row from the packaged Windows host','native file open and repeated activation bring the associated application to the foreground','window frame does not change height between calculator and file search','run-action emitted 144 to the native clipboard','tray About is a visible independent versioned window even while the launcher remains hidden','About can close and reopen without exiting the resident app','six native Settings destinations and visible Commands editor','independent update window centers on open and reopen, long errors scroll above visible actions, Close hides without quitting','native Start at login toggles HKCU Run and restores its prior value','login startup does not summon resident launcher','secondary exited without a phantom process','secondary summons primary','QuitApplication terminated primary normally','relaunch obtained same lease and painted the ready window','Restart Manager shutdown closes the hidden resident process normally')
     } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $output 'interaction-trace.json') -Encoding utf8
 } finally {
     foreach ($fixture in $coldRoots) {
