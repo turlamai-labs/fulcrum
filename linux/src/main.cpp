@@ -1310,7 +1310,8 @@ struct Launcher {
     if (search_source || actions_mode || shutting_down.load()) return;
     search_source = g_timeout_add(250, [](gpointer) -> int {
       auto& l = Launcher::instance();
-      if (l.search_pending && !l.shutting_down.load()) return G_SOURCE_CONTINUE;
+      if ((l.search_pending || (l.files.page.busy && !l.files.pinned &&
+           !l.actions_mode)) && !l.shutting_down.load()) return G_SOURCE_CONTINUE;
       l.search_source = 0;
       if (l.files.pinned) { l.files.dirty = true; return G_SOURCE_REMOVE; }
       if (!l.actions_mode && !l.shutting_down.load())
@@ -1641,7 +1642,7 @@ struct Launcher {
     boxed->revision = revision;
     search_pending = true;
     boxed->more = more;
-    auto token = more ? files.page.token : std::string{};
+    auto token = more ? files.page.token : files.staged;
     int target = more ? files.position(file_index()) : 0;
     std::thread([api_raw, query, boxed, token, target]() mutable {
       try {
@@ -1678,6 +1679,10 @@ struct Launcher {
       return;
     }
     auto started = fulcrum::files::Clock::now();
+    if (result.revision && !result.more && files.stage_refresh(result.page)) {
+      refresh_for_revision();
+      return;
+    }
     if (result.more && files.wanted == -2) files.wanted = files.position(file_index());
     files.page = result.page;
     std::string selected_id = "settings.set";
@@ -1754,9 +1759,9 @@ struct Launcher {
     if (next >= 0) files.page.report(start, "move");
     if (!files.pinned && files.dirty) {
       files.dirty = false;
-      files.wanted = 0;
-      run_search(gtk_editable_get_text(GTK_EDITABLE(search)), {}, true);
-    } else if (!search_pending && (next < 0 || files.near_edge(next, size))) {
+      refresh_for_revision();
+    }
+    if (!search_pending && (next < 0 || files.near_edge(next, size))) {
       request_files();
     }
   }
