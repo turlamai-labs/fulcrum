@@ -2288,15 +2288,22 @@ winrt::fire_and_forget MainWindow::SearchAsync(std::wstring query, bool more) {
   files_.loading = true;
 
   try {
-    co_await winrt::resume_background();
+    auto const requested = fulcrum::files::Clock::now();
     fulcrum::files::Page page;
-    auto const raw_rows = page.fetch(*api, utf8_query, token, target);
+    fulcrum::files::Rows raw_rows;
+    if (more) page = files_.page;
+    bool const local = more && page.reuse(token, target, raw_rows);
+    if (!local) {
+      page = {};
+      co_await winrt::resume_background();
+      raw_rows = page.fetch<true>(*api, utf8_query, token, target);
+    }
     std::vector<rivet_app::ResultRow> rows;
     rows.reserve(raw_rows.size());
     for (auto const& cells : raw_rows) {
       rows.push_back(rivet_app::ResultRow::from(cells));
     }
-    dispatcher.TryEnqueue([weak, rows = std::move(rows), generation, page, more]() mutable {
+    auto deliver = [weak, rows = std::move(rows), generation, page, more, requested]() mutable {
       if (auto window = weak.get()) {
         // This answer is no longer in flight even when a newer query
         // superseded it; only the matching generation clears the marker.
@@ -2318,7 +2325,11 @@ winrt::fire_and_forget MainWindow::SearchAsync(std::wstring query, bool more) {
             window->revision_timer_.Start();
             return;
           }
-          auto started = fulcrum::files::Clock::now();
+          // Include thread-pool and UI-dispatch delay for remote calls.
+          // Cached navigation measures the complete local conversion and bind.
+          auto started = page.cached ? requested : fulcrum::files::Clock::now();
+          if (!page.cached)
+            page.rpc_us = (std::max)(0LL, fulcrum::files::micros(requested) - page.backend_us);
           if (more && nav.wanted == -2)
             nav.wanted = nav.position(window->ResultsList().SelectedIndex());
           nav.page = page;
@@ -2361,7 +2372,9 @@ winrt::fire_and_forget MainWindow::SearchAsync(std::wstring query, bool more) {
           }
         }
       }
-    });
+    };
+    if (local) deliver();
+    else dispatcher.TryEnqueue(std::move(deliver));
   } catch (std::exception const& e) {
     auto message = std::string(e.what());
     dispatcher.TryEnqueue([weak, message = std::move(message), generation] {
