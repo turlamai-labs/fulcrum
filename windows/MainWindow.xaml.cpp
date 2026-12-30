@@ -2358,7 +2358,13 @@ winrt::fire_and_forget MainWindow::SearchAsync(std::wstring query, bool more) {
               window->ResultsList().ScrollIntoView(window->ResultsList().SelectedItem());
             }
             window->UpdateFilePosition();
-            if (nav.page.busy || nav.wanted != -2 || (!nav.pinned && nav.dirty)) {
+            if (!nav.page.busy && nav.wanted != -2) {
+              // Key repeat overtook a remote answer. Resolve it immediately
+              // instead of waiting for the catalog progress timer.
+              window->SearchAsync(std::wstring(window->QueryBox().Text()), true);
+              return;
+            }
+            if (nav.page.busy || (!nav.pinned && nav.dirty)) {
               window->revision_timer_.Interval(std::chrono::milliseconds{nav.page.busy || nav.wanted != -2 ? 100 : 350});
               window->revision_timer_.Start();
             }
@@ -2646,6 +2652,30 @@ void MainWindow::UpdateFilePosition() {
   if (!label.empty()) HintBar().Text(to_wide(label) + L"   " + file_hint_);
 }
 
+// Speculation never takes the interactive loading slot. A late batch
+// cannot paint, move selection, or enter a different query's cache.
+winrt::fire_and_forget MainWindow::PrefetchFiles(int target) {
+  auto api = api_;
+  auto const weak = get_weak();
+  auto const dispatcher = DispatcherQueue();
+  auto const query = to_utf8(std::wstring(QueryBox().Text()));
+  auto const token = files_.page.token;
+  prefetch_token_ = token;
+  co_await winrt::resume_background();
+  fulcrum::files::Page next;
+  try {
+    next.fetch<true>(*api, query, token, target);
+  } catch (std::exception const&) {
+    // A normal window request can still satisfy the next key press.
+  }
+  dispatcher.TryEnqueue([weak, next = std::move(next), token] {
+    auto window = weak.get();
+    if (!window || window->prefetch_token_ != token) return;
+    window->prefetch_token_.clear();
+    window->files_.page.accept_neighbor(next);
+  });
+}
+
 void MainWindow::MoveSelection(int delta) {
   auto const count = static_cast<int>(rows_.size());
   if (count == 0) {
@@ -2670,6 +2700,10 @@ void MainWindow::MoveSelection(int delta) {
     }
     if (!files_.loading && (next < 0 || files_.near_edge(next, count))) {
       SearchAsync(std::wstring(QueryBox().Text()), true);
+    }
+    if (!files_.loading && api_ && prefetch_token_ != files_.page.token) {
+      int const target = files_.page.lookahead(ResultsList().SelectedIndex(), delta);
+      if (target >= 0) PrefetchFiles(target);
     }
     return;
   }
