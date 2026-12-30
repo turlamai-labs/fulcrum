@@ -1,8 +1,42 @@
 #include "../windows/LauncherPolicy.h"
+#include "../shared/FileWindow.hpp"
 #include <cassert>
 #include <iostream>
 
+// The head, target and tail must be serviced without an RPC. Gaps,
+// changed cursors and unfinished snapshots must go back to the backend.
+static void test_file_windows() {
+  using namespace fulcrum::files;
+  Rows wire{{"file.window", "cursor", "468", "10000", "done", "101",
+             "0", "128", "384", "640", "9872", "10000"}};
+  for (int i = 0; i < 10000; ++i)
+    if (i < 128 || (i >= 384 && i < 640) || i >= 9872)
+      wire.push_back({std::to_string(i)});
+  Page page;
+  page.token = "cursor";
+  page.count = 10000;
+  page.batch = std::make_shared<WindowBatch>(wire, page.count);
+  Rows rows;
+  for (int i : {0, 96, 416, 608, 9904, 9999, -1}) {
+    assert(page.reuse("cursor", i, rows));
+    assert(rows.size() == 64);
+    assert(std::stoi(rows.front()[0]) == page.base);
+    assert(std::stoi(rows.back()[0]) == page.base + 63);
+    assert(page.cached && !page.rpc_us && !page.backend_us);
+  }
+  for (int i : {97, 300, 415, 609, 9903}) assert(!page.reuse("cursor", i, rows));
+  assert(!page.reuse("other", 0, rows));
+  page.busy = true;
+  assert(!page.reuse("cursor", 0, rows));
+  wire.pop_back();
+  bool rejected = false;
+  try { WindowBatch bad(wire, page.count); }
+  catch (std::runtime_error const&) { rejected = true; }
+  assert(rejected);
+}
+
 int main() {
+  test_file_windows();
   using namespace launcher;
   assert(file_query(L"  FiNd main.c"));
   assert(!file_query(L"find   "));

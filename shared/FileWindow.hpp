@@ -9,6 +9,9 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <memory>
+#include <stdexcept>
+#include <utility>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -31,11 +34,63 @@ inline bool explicit_find(std::string const& text) {
       text.find_first_not_of(" \t", first+5) != text.npos;
 }
 
+using Rows = std::vector<std::vector<std::string>>;
+
+// The response owns only a few disjoint ranges. Offsets always refer to
+// the immutable ordering of a single query token.
+struct WindowBatch {
+  struct Span { int begin, end, offset; };
+  std::vector<Span> spans;
+  Rows rows;
+
+  explicit WindowBatch(Rows wire, int total) {
+    auto const& header = wire.at(0);
+    int offset = 0, previous = 0;
+    for (std::size_t i = 6; i < header.size(); i += 2) {
+      int begin = std::stoi(header[i]), end = std::stoi(header.at(i+1));
+      if (begin < previous || end <= begin || end > total || end-begin > 512-offset)
+        throw std::runtime_error("Invalid file window range");
+      spans.push_back({begin, end, offset});
+      offset += end-begin;
+      previous = end;
+    }
+    if (wire.size() != static_cast<std::size_t>(offset)+1)
+      throw std::runtime_error("Incomplete file window batch");
+    wire.erase(wire.begin());
+    rows = std::move(wire);
+  }
+
+  bool read(int base, int size, Rows& out) const {
+    for (auto const& span : spans) {
+      if (base >= span.begin && span.end-base >= size) {
+        auto first = rows.begin() + span.offset + (base-span.begin);
+        out.assign(first, first + size);
+        return true;
+      }
+    }
+    return false;
+  }
+};
+
 struct Page {
   std::string token;
   int base{}, count{};
   bool busy{}, failed{};
   long long backend_us{}, rpc_us{};
+
+  std::shared_ptr<WindowBatch const> batch;
+  bool cached{};
+
+  bool reuse(std::string const& cursor, int position, Rows& out) {
+    if (!batch || busy || failed || token.empty() || token != cursor) return false;
+    int center = position < 0 ? count : position;
+    int next = (std::max)(0, (std::min)(count-64, center-32));
+    if (!batch->read(next, (std::min)(64, count), out)) return false;
+    base = next;
+    backend_us = rpc_us = 0;
+    cached = true;
+    return true;
+  }
 
   void report(Clock::time_point start, char const* event = "load") const {
     // Only the isolated accessibility run writes numeric latency samples.
@@ -56,14 +111,19 @@ struct Page {
     std::ofstream out(std::filesystem::path(dir) / "navigation.tsv", std::ios::app);
     bool load = event[0] == 'l';
     out << event << '\t' << base << '\t' << (load ? backend_us : 0)
-        << '\t' << (load ? rpc_us : 0) << '\t' << render << '\n';
+        << '\t' << (load ? rpc_us : 0) << '\t' << render
+        << '\t' << (!load ? "local" : cached ? "cache" : "remote") << '\n';
   }
 
-  template<class Api>
-  auto fetch(Api& api, std::string const& text, std::string const& cursor, int position) {
+  template<bool WithBatch = false, class Api>
+  Rows fetch(Api& api, std::string const& text, std::string const& cursor, int position) {
     if (!explicit_find(text)) return api.search(text).get();
     auto start = Clock::now();
-    auto rows = api.file_window(text, cursor, position).get();
+    Rows rows;
+    if constexpr (WithBatch)
+      rows = api.file_window_batch(text, cursor, position).get();
+    else
+      rows = api.file_window(text, cursor, position).get();
     auto const& h = rows.at(0);
     token = h.at(1);
     base = std::stoi(h.at(2));
@@ -72,6 +132,15 @@ struct Page {
     failed = h.at(4) == "error";
     backend_us = std::stoll(h.at(5));
     rpc_us = (std::max)(0LL, micros(start) - backend_us);
+    if constexpr (WithBatch) {
+      if (count > 0) {
+        batch = std::make_shared<WindowBatch>(std::move(rows), count);
+        Rows visible;
+        if (!batch->read(base, (std::min)(count, 64), visible))
+          throw std::runtime_error("Missing visible file rows");
+        return visible;
+      }
+    }
     rows.erase(rows.begin());
     return rows;
   }
