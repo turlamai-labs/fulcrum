@@ -572,26 +572,29 @@ try {
         $query.SetFocus()
         [System.Windows.Forms.SendKeys]::SendWait('^a')
         [System.Windows.Forms.SendKeys]::SendWait("find $duplicateName")
-        $nextQuery = "find page:2 $duplicateName"
-        [void](Wait-Until 'exact filename results continue past the first 64' {
-            $list = Find-ById $window 'ResultsList'
-            if (-not $list) { return $false }
-            if (Find-ByNameFragment $list $nextQuery) { return $true }
-            # Realize offscreen ListView items before reading their text.
-            [System.Windows.Forms.SendKeys]::SendWait('{DOWN 10}')
-            return $false
-        } -TimeoutSeconds 75)
-        Select-FileResult (Find-ById $window 'ResultsList') $nextQuery
-        $query.SetFocus()
-        [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
-        [void](Wait-Until 'the last exact match is reachable from the launcher' {
-            $pattern = $query.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
-            $list = Find-ById $window 'ResultsList'
-            ([System.Windows.Automation.ValuePattern]$pattern).Current.Value -eq $nextQuery -and
-                $list -and (Find-ByNameFragment $list "peer-copy-64") -and
-                (Find-ByNameFragment $list "find $duplicateName")
-        } -TimeoutSeconds 30)
-        Write-Output 'e2e: navigated to the 65th exact filename result'
+        function Assert-FilePosition([int]$Position) {
+            [void](Wait-Until "position $Position / 65 with original query" {
+                $hint = Find-ById $window 'HintBar'
+                $pattern = $query.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
+                $hint -and $hint.Current.Name.StartsWith("$Position / 65") -and
+                    ([System.Windows.Automation.ValuePattern]$pattern).Current.Value -eq "find $duplicateName"
+            } -TimeoutSeconds 75)
+        }
+        Assert-FilePosition 1
+        [System.Windows.Forms.SendKeys]::SendWait('{PGDN}')
+        Assert-FilePosition 9
+        [System.Windows.Forms.SendKeys]::SendWait('{PGDN 7}')
+        Assert-FilePosition 65
+        [void](Wait-Until 'last exact path visible' {
+            Find-ByNameFragment (Find-ById $window 'ResultsList') 'peer-copy-64'
+        })
+        [System.Windows.Forms.SendKeys]::SendWait('{PGUP}')
+        Assert-FilePosition 57
+        [System.Windows.Forms.SendKeys]::SendWait('{HOME}')
+        Assert-FilePosition 1
+        [System.Windows.Forms.SendKeys]::SendWait('{END}')
+        Assert-FilePosition 65
+        Write-Output 'e2e: continuous 65 matches, original query, both directions and endpoints'
         Set-Content -LiteralPath $fixturePath -Value 'packaged search fixture' -Encoding utf8
         $query.SetFocus()
         [System.Windows.Forms.SendKeys]::SendWait('^a')
@@ -1306,6 +1309,7 @@ try {
     if ((Get-Content -LiteralPath (Join-Path $data 'v3-hit') -Raw) -ne 'V3') {
         throw 'No resident V3 candidate during WinUI acceptance'
     }
+    Get-Content (Join-Path $data 'navigation.tsv') | ForEach-Object { Write-Output "file-nav $_" }
     Write-Output 'e2e: WinUI query returned a resident V3 candidate'
     [ordered]@{
         platform = 'windows'

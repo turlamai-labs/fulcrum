@@ -82,6 +82,7 @@ struct Navigation {
   // A local move costs no RPC. Keep a pending destination across rapid
   // repeats, even when a speculative request returns behind the keyboard.
   int resolve(int size) {
+    if (!page.count && !page.busy) wanted = -2;
     if (wanted == -2 || !page.count) return -1;
     int last = page.count-1;
     int global = wanted == -1 ? last : (std::min)(last, wanted);

@@ -670,18 +670,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     /// reliable interception point: the field editor sits at the head of the
     /// responder chain, so a key-handling background view never sees keyDown.
     private func installKeyMonitor() {
-        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .scrollWheel]) { [weak self] event in
             guard let self,
                   let panel = self.panel,
                   panel.isVisible,
                   event.window === panel else { return event }
+            if event.type == .scrollWheel {
+                guard let model = self.model, model.browsingFiles else { return event }
+                model.scrollFiles(event)
+                return nil
+            }
             // IME composition guard (docs/cross-platform-interaction.md):
             // while the query field editor holds marked (preedit) text,
             // Enter, the arrows, Tab, Esc and ⌘K belong to the input
             // method — no execution, no selection move, no layer change.
             // The first Esc only cancels the composition. Pass the event
             // through so the field editor and the IME handle it.
-            if [36, 40, 48, 53, 125, 126].contains(Int(event.keyCode)),
+            if [36, 40, 48, 53, 115, 116, 119, 121, 125, 126].contains(Int(event.keyCode)),
                let editor = panel.firstResponder as? NSTextView,
                editor.hasMarkedText() {
                 return event
@@ -722,6 +727,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                   self.model?.openActionsForSelection()   // ⌘K
             case 16 where event.modifierFlags.contains(.command):
                   self.model?.revealSensitiveSelection()  // ⌘Y reveal
+            case 115, 116, 119, 121:
+                guard let model = self.model, model.browsingFiles,
+                      event.modifierFlags.intersection([.shift, .control, .command, .option]).isEmpty
+                else { return event }
+                if event.keyCode == 115 || event.keyCode == 119 {
+                    model.jumpFile(tail: event.keyCode == 119)
+                } else { model.moveSelection(event.keyCode == 116 ? -8 : 8) }
             case 125: self.model?.moveSelection(1)   // down
             case 126: self.model?.moveSelection(-1)  // up
             default:  return event
