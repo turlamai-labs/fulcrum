@@ -6,6 +6,20 @@ independently per platform packaging run.
 
 ## [Unreleased]
 
+## [0.21.1] - 2026-12-30
+
+### English
+
+- Browse indexed filename, partial-name, filter and pinyin matches beyond the first 256 results on Windows, macOS and Linux. Page Up, Page Down, Home and End keep your search text intact.
+- Windows keeps nearby matches and both ends of the list ready for navigation. Index updates no longer replace the visible list with an incomplete first batch.
+- Background index writers yield while waiting for a lock. On macOS, index notifications no longer interrupt a new query.
+
+### 简体中文
+
+- Windows、macOS 和 Linux 支持连续浏览第 256 条之后的已索引结果，覆盖同名文件、部分文件名、筛选和拼音查询。按 Page Up、Page Down、Home、End 翻页或跳转时保留搜索原文。
+- Windows 预先缓存附近和首尾的结果，减少跨页等待。索引刷新期间保留正在浏览的列表。
+- 后台索引等待写锁时让出执行线程。macOS 收到索引更新时会保留正在处理的新查询。
+
 ## [0.21.0] - 2026-12-29
 
 ### English

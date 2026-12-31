@@ -106,7 +106,21 @@
 
 ;; The header is separate from selectable rows. Positions are zero-based;
 ;; -1 requests the tail, including while more matches are being collected.
-(define (browse-files! browser engine input token target)
+;; Each range is [start,end). Merge overlaps so that small result sets
+;; travel once. The wire adds at most eight windows regardless of depth.
+(define (batch-ranges total base)
+  (define edge (* 2 width))
+  (define middle (* 4 width))
+  (define start (max 0 (min (- total middle) (- base width))))
+  (reverse
+   (for/fold ([acc '()]) ([r (list (cons 0 (min total edge))
+                                   (cons start (min total (+ start middle)))
+                                   (cons (max 0 (- total edge)) total))])
+     (if (and (pair? acc) (<= (car r) (cdar acc)))
+         (cons (cons (caar acc) (max (cdar acc) (cdr r))) (cdr acc))
+         (cons r acc)))))
+
+(define (browse-files! browser engine input token target #:batch? [batch? #f])
   (define started (current-inexact-monotonic-milliseconds))
   (define query (string-trim input))
   (unless (explicit-find? query) (raise-user-error 'file-window "Expected a find query"))
@@ -120,10 +134,14 @@
   (define phase (snapshot-phase s))
   (define total (snapshot-count s))
   (define base (max 0 (min (- total width) (- (if (< target 0) total target) 32))))
+  (define ranges
+    (if (and batch? (positive? total))
+        (batch-ranges total base)
+        (list (cons base (min total (+ base width))))))
   (define rows
     (if (zero? total)
         (snapshot-initial s)
-        (for/list ([i (in-range base (min total (+ base width)))])
+        (for*/list ([span (in-list ranges)] [i (in-range (car span) (cdr span))])
           (define hit (hit-at s i))
           (define r (file-open-result hit))
           (define row (result->row r))
@@ -134,5 +152,12 @@
           (define meta (row-meta engine (substring query 5) r))
           (if (string=? meta "") decorated (append decorated (list meta))))))
   (define micros (inexact->exact (round (* 1000 (- (current-inexact-monotonic-milliseconds) started)))))
-  (cons (list "file.window" (snapshot-token s) (number->string base)
-              (number->string total) phase (number->string micros)) rows))
+  (define header
+    (list "file.window" (snapshot-token s) (number->string base)
+          (number->string total) phase (number->string micros)))
+  (cons (if (and batch? (positive? total))
+            (append header
+                    (append-map (lambda (r) (list (number->string (car r))
+                                                  (number->string (cdr r)))) ranges))
+            header)
+        rows))

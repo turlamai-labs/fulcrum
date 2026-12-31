@@ -501,7 +501,9 @@ try {
     $fragment = "fcdup$PID"
     $duplicateName = "$fragment-source.c"
     $copyDirs = @()
-    $navPrefix = "fcnavprobe-$PID"
+    $deepPrefix = "fcnavprobe-$PID"
+    $navPrefix = "$deepPrefix-a"
+    $deepPaths = 321..1024 | ForEach-Object { Join-Path $sourceDir ("$deepPrefix-b-{0:0000}.txt" -f $_) }
     $navPaths = 0..320 | ForEach-Object { Join-Path $sourceDir ("$navPrefix-{0:000}.txt" -f $_) }
     $warmCreated = $false
     $warmPath = Join-Path $fixtureDir $warmName
@@ -618,7 +620,7 @@ try {
         [System.Windows.Forms.SendKeys]::SendWait('{END}')
         Assert-FilePosition 65
         Write-Output 'e2e: continuous 65 matches, original query, both directions and endpoints'
-        foreach ($path in $navPaths) { [System.IO.File]::WriteAllText($path, 'sample') }
+        foreach ($path in ($navPaths + $deepPaths)) { [System.IO.File]::WriteAllText($path, 'sample') }
         $query.SetFocus()
         [System.Windows.Forms.SendKeys]::SendWait('^a')
         [System.Windows.Forms.SendKeys]::SendWait("find $navPrefix")
@@ -639,6 +641,19 @@ try {
             Assert-FilePosition 1 321 $navPrefix
         }
         Write-Output 'e2e: continuous 321 matches with unchanged query'
+        $query.SetFocus()
+        [System.Windows.Forms.SendKeys]::SendWait('^a')
+        [System.Windows.Forms.SendKeys]::SendWait("find $deepPrefix")
+        Assert-FilePosition 0 1025 $deepPrefix
+        [System.Windows.Forms.SendKeys]::SendWait('{HOME}')
+        Assert-FilePosition 1 1025 $deepPrefix
+        [System.Windows.Forms.SendKeys]::SendWait('{PGDN 64}')
+        Assert-FilePosition 513 1025 $deepPrefix
+        [System.Windows.Forms.SendKeys]::SendWait('{END}')
+        Assert-FilePosition 1025 1025 $deepPrefix
+        [System.Windows.Forms.SendKeys]::SendWait('{HOME}')
+        Assert-FilePosition 1 1025 $deepPrefix
+        Write-Output 'e2e: continuous 1025 matches with an uncached middle range'
         Set-Content -LiteralPath $fixturePath -Value 'packaged search fixture' -Encoding utf8
         $query.SetFocus()
         [System.Windows.Forms.SendKeys]::SendWait('^a')
@@ -722,7 +737,7 @@ try {
         Save-AccessibilitySnapshot $window (Join-Path $output 'file-search-failure-accessibility.json')
         throw
     } finally {
-        foreach ($path in $navPaths) { [System.IO.File]::Delete($path) }
+        foreach ($path in ($navPaths + $deepPaths)) { [System.IO.File]::Delete($path) }
         Remove-Item -LiteralPath $sourcePath -Force -ErrorAction SilentlyContinue
         Remove-Item -LiteralPath (Join-Path $sourceDir $duplicateName) -Force -ErrorAction SilentlyContinue
         foreach ($copyDir in $copyDirs) {
@@ -1107,7 +1122,7 @@ try {
             # A concurrent settings replacement can remove the path after Test-Path.
             try {
                 $stored = (Get-Content -Raw -LiteralPath $path -ErrorAction Stop | ConvertFrom-Json).'windows-reset-seconds'
-            } catch [System.Management.Automation.ItemNotFoundException], [System.IO.FileNotFoundException] {
+            } catch [System.Management.Automation.ItemNotFoundException], [System.IO.IOException] {
                 return $false
             }
             $null -ne $stored -and $stored -eq $seconds
@@ -1354,7 +1369,10 @@ try {
     if ((Get-Content -LiteralPath (Join-Path $data 'v3-hit') -Raw) -ne 'V3') {
         throw 'No resident V3 candidate during WinUI acceptance'
     }
-    Get-Content (Join-Path $data 'navigation.tsv') | ForEach-Object { Write-Output "file-nav $_" }
+    $samples = Get-Content (Join-Path $data 'navigation.tsv')
+    $hits = @($samples | Where-Object { $_ -match '^load\t\d+\t0\t0\t\d+\tcache$' })
+    if ($hits.Count -lt 10) { throw "Missing cached navigation evidence ($($hits.Count) loads)" }
+    $samples | ForEach-Object { Write-Output "file-nav $_" }
     Write-Output 'e2e: WinUI query returned a resident V3 candidate'
     [ordered]@{
         platform = 'windows'

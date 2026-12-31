@@ -162,6 +162,8 @@ struct MainWindow : MainWindowT<MainWindow> {
   void HideLauncher();
   void ApplyLanguage();
   void MoveSelection(int delta);
+  winrt::fire_and_forget PrefetchFiles(int target);
+  std::string prefetch_token_;
   void ApplyResults(std::vector<rivet_app::ResultRow> rows,
                     bool actions = false);
   // Fires 400ms after the last revision push: re-runs the visible query.
