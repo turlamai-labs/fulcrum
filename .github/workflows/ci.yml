@@ -7,6 +7,8 @@ on:
   pull_request:
     paths-ignore: ["README.md", "README.zh-CN.md", "site/family.css", "site/family.js", "site/site-kit.version"]
 
+  schedule:
+    - cron: "0 6 * * *"
 permissions:
   contents: read
 
@@ -216,6 +218,7 @@ jobs:
     name: macOS host (official build)
     needs: dmg-background
     runs-on: macos-latest
+    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'macos')
     steps:
       - uses: actions/checkout@v4
       - name: Install Racket (CS)
