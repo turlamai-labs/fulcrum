@@ -89,6 +89,14 @@ function Assert-InstalledColdLaunch([string]$label) {
       $sample = Join-Path $fixture.FullName "main.c"
       Set-Content -LiteralPath $sample -Value 'int first;' -Encoding ascii
     }
+    # The historical MSI pair is always behind the public channel.
+    # Isolate its input/clipboard journey from the asynchronous offer
+    # window. The signed-feed test and candidate installs use defaults.
+    if ($CheckEvents -and !$CandidateMsi -and $label -eq "old-install") {
+      $preferences = Join-Path $dataDir "settings.json"
+      if (Test-Path -LiteralPath $preferences) { throw "Expected an empty legacy test profile" }
+      Set-Content -LiteralPath $preferences -Encoding ascii -Value '{"update-auto-check":false}'
+    }
     $stdout = Join-Path $root ("startup-" + $label + ".stdout.log")
     $stderr = Join-Path $root ("startup-" + $label + ".stderr.log")
     # Prime the clipboard before startup so the test does not publish
