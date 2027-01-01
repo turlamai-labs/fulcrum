@@ -1619,7 +1619,9 @@ struct Launcher {
   // All request/response traffic runs on short-lived worker threads; the
   // callbacks only marshal (boxed) results back through g_idle_add.
 
+  fulcrum::files::Clock::time_point input_at{};
   struct SearchOutcome {
+    fulcrum::files::Clock::time_point requested{fulcrum::files::Clock::now()};
     bool ok{false};
     int generation{0};
     std::vector<ResultRow> rows;
@@ -1644,9 +1646,20 @@ struct Launcher {
     boxed->more = more;
     auto token = more ? files.page.token : files.staged;
     int target = more ? files.position(file_index()) : 0;
+    if (more && files.page.select_cached(token, target)) {
+      std::unique_ptr<SearchOutcome> answer(boxed);
+      boxed->page = files.page;
+      auto it = boxed->page.cached_begin();
+      for (int i = 0; i < std::min(64, boxed->page.count); ++i)
+        boxed->rows.push_back(parse_row(it[i]));
+      boxed->ok = true;
+      search_pending = false;
+      apply_search(std::move(*boxed));
+      return;
+    }
     std::thread([api_raw, query, boxed, token, target]() mutable {
       try {
-        for (auto const& cells : boxed->page.fetch(*api_raw, query, token, target)) {
+        for (auto const& cells : boxed->page.fetch<true>(*api_raw, query, token, target)) {
           boxed->rows.push_back(parse_row(cells));
         }
         boxed->ok = true;
@@ -1679,6 +1692,8 @@ struct Launcher {
       return;
     }
     auto started = fulcrum::files::Clock::now();
+    if (result.page.cached) started = result.requested;
+    else result.page.rpc_us = std::max(0LL, fulcrum::files::micros(result.requested) - result.page.backend_us);
     if (result.revision && !result.more && files.stage_refresh(result.page)) {
       refresh_for_revision();
       return;
@@ -1726,7 +1741,16 @@ struct Launcher {
           return G_SOURCE_REMOVE;
         }, nullptr);
       }
-      files.page.report(started);
+      files.page.report(started, result.more ? "load" : "search");
+      if (result.more && std::getenv("FULCRUM_V3_EVIDENCE")) {
+        using Stamp = std::pair<fulcrum::files::Page, fulcrum::files::Clock::time_point>;
+        gtk_widget_add_tick_callback(GTK_WIDGET(results),
+            [](GtkWidget*, GdkFrameClock*, gpointer data) -> gboolean {
+              auto& stamp = *static_cast<Stamp*>(data);
+              stamp.first.report(stamp.second, "frame");
+              return G_SOURCE_REMOVE;
+            }, new Stamp(files.page, input_at), [](gpointer data) { delete static_cast<Stamp*>(data); });
+      }
     } else if (result.revision) scroll_to_selection();
     finish_initial_presentation();
   }
@@ -1748,6 +1772,7 @@ struct Launcher {
 
   void move_file(int delta) {
     auto start = fulcrum::files::Clock::now();
+    input_at = start;
     files.move(file_index(), delta);
     int size = static_cast<int>(rows.size());
     int next = files.resolve(size);
@@ -1808,7 +1833,7 @@ struct Launcher {
       file_labels.clear();
       build_result_rows();
     }
-    if (!rows.empty()) {
+    if (!rows.empty() && (actions_mode || !files.active() || files.wanted == -2)) {
       auto selected = std::find_if(rows.begin(), rows.end(), [&](auto const& row) {
         return row.id == selected_id && row.arg == selected_arg;
       });
