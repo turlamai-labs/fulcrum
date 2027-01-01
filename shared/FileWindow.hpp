@@ -102,18 +102,32 @@ struct Page {
   }
   bool cached{};
 
-  bool reuse(std::string const& cursor, int position, Rows& out) {
+  // The Page holds the immutable batch alive until conversion completes.
+  // Do not copy all wire strings into a temporary Rows on a cache hit.
+  Rows::const_iterator cached_begin() const {
+    auto span = batch->covering(base, (std::min)(64, count));
+    return batch->rows.cbegin() + span->offset + (base - span->begin);
+  }
+
+  bool select_cached(std::string const& cursor, int position) {
     if (!batch || busy || failed || token.empty() || token != cursor) return false;
     int center = position < 0 ? count : position;
     int next = (std::max)(0, (std::min)(count-64, center-32));
     int size = (std::min)(64, count);
-    if (!batch->read(next, size, out)) {
-      if (!neighbor || !neighbor->read(next, size, out)) return false;
+    if (!batch->covering(next, size)) {
+      if (!neighbor || !neighbor->covering(next, size)) return false;
       batch.swap(neighbor);
     }
     base = next;
     backend_us = rpc_us = 0;
     cached = true;
+    return true;
+  }
+
+  bool reuse(std::string const& cursor, int position, Rows& out) {
+    if (!select_cached(cursor, position)) return false;
+    auto first = cached_begin();
+    out.assign(first, first + (std::min)(64, count));
     return true;
   }
 
@@ -134,10 +148,10 @@ struct Page {
     if (!dir || !*dir) return;
 #endif
     std::ofstream out(std::filesystem::path(dir) / "navigation.tsv", std::ios::app);
-    bool load = event[0] == 'l';
+    bool load = event[0] == 'l' || event[0] == 's';
     out << event << '\t' << base << '\t' << (load ? backend_us : 0)
         << '\t' << (load ? rpc_us : 0) << '\t' << render
-        << '\t' << (!load ? "local" : cached ? "cache" : "remote") << '\n';
+        << '\t' << (!load ? "local" : cached ? "cache" : "remote") << '\t' << count << '\n';
   }
 
   template<bool WithBatch = false, class Api>

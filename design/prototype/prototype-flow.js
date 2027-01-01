@@ -82,6 +82,7 @@
      modal(title,text($('.sub',row))+'\n原型演示：不打开本机应用、文件或网页。',[],()=>go('actions.html'),'查看操作示例');
    }));
    if(files)selectRows(rows,rows.find(row=>row.classList.contains('selected')));
+   let pendingScroll;
    panel.addEventListener('keydown',e=>{
      if((e.repeat&&e.key==='Enter')||e.isComposing||e.keyCode===229||e.target.closest('dialog,input,select,textarea,button,a'))return;
      if(files&&!e.repeat&&(e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='k'&&files.open($('.row.selected',panel),true)){e.preventDefault();return}
@@ -93,7 +94,10 @@
          e.preventDefault();
          i=Math.max(0,Math.min(visible.length-1,destinations[e.key]));
          selectRows(rows,visible[i]);
-         visible[i].scrollIntoView({block:'nearest'});
+         cancelAnimationFrame(pendingScroll);
+         pendingScroll=requestAnimationFrame(()=>{
+           if(visible[i].classList.contains('selected')) visible[i].scrollIntoView({block:'nearest'});
+         });
          if(!e.target.matches('[contenteditable]'))visible[i].focus();
          $('.foot .status',panel).textContent=(i+1)+' / '+visible.length;
          return;

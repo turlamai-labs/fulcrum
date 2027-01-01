@@ -6,6 +6,18 @@ independently per platform packaging run.
 
 ## [Unreleased]
 
+## [0.21.2] - 2027-01-01
+
+### English
+
+- Page through large file searches with fewer pauses. Windows reuses highlighted text and updates selection and scrolling together. macOS and Linux keep nearby results and both ends of the same search ready to use.
+- Keep the selected path and query while changing direction, jumping to the end or returning to the first result.
+
+### 简体中文
+
+- 减少文件搜索结果较多时连续翻页的停顿。Windows 复用高亮文字，合并选择和滚动更新。macOS 和 Linux 缓存同一次搜索的相邻结果与首尾结果。
+- 反向翻页、跳到末尾或回到开头时，保留查询内容，按路径定位选中项。
+
 ## [0.21.1] - 2026-12-30
 
 ### English

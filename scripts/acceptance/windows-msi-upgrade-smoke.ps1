@@ -303,6 +303,7 @@ function Get-OfficialMsi([string]$version) {
   Invoke-WebRequest -Uri "$base/$filename" -OutFile $destination -MaximumRedirection 5
   # Recent releases publish SHA256SUMS instead of individual sidecars.
   $pinned = @{
+    "0.21.1" = "f0a378190b5054fd924fe0130933ae1bc5d5716694b6442d3956e02c074f70eb"
     "0.21.0" = "29e9f3403e7172542c9aac8b2c8c2db909df28e9bceda06bb5237324a7a52721"
     "0.20.2" = "0c4f76889eeff648165a8fa33c0f9997378dbef7d0818a6525816a53410e03e3"
     "0.20.1" = "eed8c238888ee4c9f7916932ef83cc55c70870a39e675103f6e160061f20ce59"

@@ -420,7 +420,7 @@ jobs:
           $msi = @(Get-ChildItem -Path 'dist/fulcrum-*-windows-*.msi' -File)
           if ($msi.Count -ne 1) { throw 'Expected exactly one candidate MSI' }
           $version = (Get-Content -Raw VERSION).Trim()
-          ./scripts/acceptance/windows-msi-upgrade-smoke.ps1 -OldVersion '0.21.0' -NewVersion $version -CandidateMsi $msi[0].FullName -CheckEvents
+          ./scripts/acceptance/windows-msi-upgrade-smoke.ps1 -OldVersion '0.21.1' -NewVersion $version -CandidateMsi $msi[0].FullName -CheckEvents
       - name: Verify mounted Finder DMG installer
         if: matrix.platform == 'macos'
         shell: bash

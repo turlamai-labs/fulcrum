@@ -1,6 +1,8 @@
 name: Product Acceptance
 
 on:
+  schedule:
+    - cron: "0 6 * * *"
   push:
     paths-ignore: ["README.md", "README.zh-CN.md", "site/family.css", "site/family.js", "site/site-kit.version"]
     branches: [main]
@@ -91,6 +93,7 @@ jobs:
   macos:
     name: macOS packaged SwiftUI acceptance (${{ matrix.arch }})
     runs-on: ${{ matrix.runner }}
+    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'macos')
     timeout-minutes: 35
     strategy:
       fail-fast: false
