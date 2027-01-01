@@ -2115,6 +2115,7 @@ void MainWindow::QueryBox_TextChanged(
     winrt::Windows::Foundation::IInspectable const&,
     Microsoft::UI::Xaml::Controls::TextChangedEventArgs const&) {
   pending_file_steps_ = 0;
+  input_at_ = {};
   ++navigation_epoch_;
   if (is_acceptance_run()) {
     ::RemovePropW(WindowHandle(), L"Fulcrum.Acceptance.FileReply");
@@ -2409,10 +2410,8 @@ winrt::fire_and_forget MainWindow::SearchAsync(std::wstring query, bool more) {
               window->revision_timer_.Start();
             }
             nav.page.report(started, more ? "load" : "search");
-            if (more && is_acceptance_run()) {
-              auto const origin = window->input_at_ == fulcrum::files::Clock::time_point{}
-                  ? requested : window->input_at_;
-              window->TraceFrame(origin);
+            if (more && is_acceptance_run() && window->input_at_ != fulcrum::files::Clock::time_point{}) {
+              window->TraceFrame(window->input_at_);
               nav.page.report(bound, "select");
               if (page.cached) nav.page.report(converted, "bindSelect");
             }
@@ -2757,7 +2756,7 @@ void MainWindow::BindFile(std::size_t i) {
   if (i >= rows_.size() || i >= file_dirty_.size() || !file_dirty_[i]) return;
   auto const& row = rows_[i];
   auto const theme = ResultsList().ActualTheme();
-  auto bind = [&](auto const& block, std::string const& value, char field) {
+  auto bind = [&](auto& block, std::string const& value, char field) {
     auto const key = field + row.meta;
     if (highlights_.size() >= 256) highlights_.clear();
     auto found = highlights_.find(key);
@@ -2833,17 +2832,28 @@ void MainWindow::MoveSelection(int delta) {
     file_scroll_after_ = start + std::chrono::milliseconds{80};
     files_.move(current, delta);
     int next = files_.resolve(count);
+    // A cached boundary resolves in this event. Avoid scrolling to an
+    // intermediate slot just before centering the same file in the new window.
+    bool const edge = next >= 0 && files_.near_edge(next, count);
+    if (edge && !files_.loading) {
+      auto probe = files_.page;
+      int const absolute = probe.base + next;
+      if (probe.select_cached(probe.token, absolute)) {
+        files_.wanted = absolute;
+        next = -1;
+      }
+    }
     if (next >= 0) {
       SelectFile(next);
+      files_.page.report(start, "move");
     }
-    if (next >= 0) files_.page.report(start, "move");
     // Home navigates the current snapshot immediately. Only refresh
     // once the user has paused at the top.
     if (!files_.pinned && files_.dirty) {
       revision_timer_.Interval(std::chrono::milliseconds{350});
       revision_timer_.Start();
     }
-    if (!files_.loading && (next < 0 || files_.near_edge(next, count))) {
+    if (!files_.loading && (next < 0 || edge)) {
       SearchAsync(std::wstring(QueryBox().Text()), true);
     }
     if (!files_.loading && api_ && prefetch_token_ != files_.page.token) {
