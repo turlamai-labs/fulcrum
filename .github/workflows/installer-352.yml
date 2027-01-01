@@ -1,0 +1,17 @@
+name: Legacy installer focus and notification isolation
+on:
+  push:
+    branches: [wip/352-installer]
+permissions:
+  contents: read
+jobs:
+  installed:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check live input, clipboard and activation on archived versions
+        shell: pwsh
+        run: ./scripts/acceptance/windows-msi-upgrade-smoke.ps1 -OldVersion 0.19.3 -NewVersion 0.19.5 -CheckEvents
