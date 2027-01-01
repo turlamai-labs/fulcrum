@@ -19,7 +19,7 @@ app_pid=$!
 stop_bounded() { local pid="$1"; kill -TERM "$pid" 2>/dev/null || true; for _ in $(seq 1 200); do kill -0 "$pid" 2>/dev/null || return 0; sleep 0.05; done; kill -KILL "$pid" 2>/dev/null || true; return 1; }
 cleanup() { local status=$?; trap - EXIT; if kill -0 "$app_pid" 2>/dev/null; then stop_bounded "$app_pid" || true; wait "$app_pid" 2>/dev/null || true; fi; exit "$status"; }
 trap cleanup EXIT
-"$driver" --pid "$app_pid" --output "$output" --downloads "$home/Downloads" "$mode"
+FULCRUM_NAV_DATA="$data" FULCRUM_NAV_SCRIPT="$repo/scripts/e2e/navigation.py" "$driver" --pid "$app_pid" --output "$output" --downloads "$home/Downloads" "$mode"
 if [[ "$mode" != --baseline ]]; then
   [[ "$(cat "$data/v3-hit")" == V3 ]]
   sed 's/^/file-nav /' "$data/navigation.tsv"

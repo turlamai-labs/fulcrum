@@ -14,6 +14,7 @@ permissions:
   contents: read
 
 env:
+  FULCRUM_NAV_BUDGET: "1"
   # Unified immutable upstream revision containing AppImage handoff,
   # branded-DMG signature preservation, and macOS update rollback safety.
   RIVET_PIN: 0db8b76396f70dde6d0a9c7935a0bd91d8c066f3

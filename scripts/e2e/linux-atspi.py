@@ -192,6 +192,24 @@ def main():
         keys("Home")
         wait_for("first file", lambda: at_position(1))
     print("e2e: GTK4 continuous 321 matches with unchanged query")
+    if os.getenv("FULCRUM_NAV_BUDGET") == "1":
+        data = Path(os.environ["FULCRUM_DATA_DIR"])
+        driver = ["python3", str(Path(__file__).with_name("navigation.py"))]
+        subprocess.run([*driver, "seed", data], check=True)
+        previous = None
+        for step in (data / "steps.tsv").read_text().splitlines():
+            size, key, times, expected = step.split()
+            term = f"find fcload{size}z"
+            def at_target(pos):
+                return text(query) == term and any(
+                    (node.name or "").split("   ")[0] == f"{pos} / {size}" for node in walk(window))
+            if size != previous:
+                replace_query(term)
+                wait_for(term, lambda: at_target(1))
+                previous = size
+            keys(*([key.replace("Page", "Page_")] * int(times)))
+            wait_for(f"{term} {expected}", lambda: at_target(expected))
+        subprocess.run([*driver, "verify", data], check=True)
     # Open Settings through the real launcher command, using the same
     # Wayland seat that was already verified by the calculator test.
     subprocess.run(["xdotool", "key", "--clearmodifiers", "ctrl+a"], check=True, env=keyboard_env)
