@@ -230,10 +230,20 @@ function Assert-InstalledColdLaunch([string]$label) {
       # Keep the original process. Each edit must reach this launcher's
       # query box before sending the next key, without a second attempt.
       $valuePattern = $query.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
-      [System.Windows.Forms.SendKeys]::SendWait('^a')
+      if ($valuePattern.Current.Value) { [System.Windows.Forms.SendKeys]::SendWait('^a') }
       $typed = ""
       foreach ($character in $expression.ToCharArray()) {
-        if (!$query.Current.HasKeyboardFocus) { throw "Query lost focus during input on $label" }
+        # A legacy WinUI host can briefly move focus while painting results.
+        # Wait for the same process and control; never replay a dropped key.
+        $deadline = [DateTime]::UtcNow.AddSeconds(5)
+        do {
+          $focused = [System.Windows.Automation.AutomationElement]::FocusedElement
+          if ($focused -and $focused.Current.ProcessId -eq $process.Id -and $query.Current.HasKeyboardFocus) { break }
+          Start-Sleep -Milliseconds 50
+        } while ([DateTime]::UtcNow -lt $deadline)
+        if (!$focused -or $focused.Current.ProcessId -ne $process.Id -or !$query.Current.HasKeyboardFocus) {
+          throw "Query lost focus before edit $($typed.Length + 1) on $label"
+        }
         $typed += $character
         [System.Windows.Forms.SendKeys]::SendWait([string]$character)
         $editDeadline = [DateTime]::UtcNow.AddSeconds(5)

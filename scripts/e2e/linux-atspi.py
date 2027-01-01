@@ -202,7 +202,7 @@ def main():
             term = f"find fcload{size}z"
             def at_target(pos):
                 return text(query) == term and any(
-                    (node.name or "").split("   ")[0] == f"{pos} / {size}" for node in walk(window))
+                    (node.name or "").startswith(f"{pos} / {size} ") for node in walk(window))
             if size != previous:
                 replace_query(term)
                 wait_for(term, lambda: at_target(1))

@@ -1260,7 +1260,7 @@
   (parameterize ([current-segment-observer (if v3-evidence record-v3-hit! void)])
     (browse-files! launcher-browser (engine!) query token target)))
 
-;; Windows can reuse adjacent and endpoint ranges without another RVT1 request.
+;; Native hosts can reuse adjacent and endpoint ranges without another RVT1 request.
 (define-rpc (file-window-batch [query String] [token String] [target Int64] : (List (List String)))
   (parameterize ([current-segment-observer (if v3-evidence record-v3-hit! void)])
     (browse-files! launcher-browser (engine!) query token target #:batch? #t)))

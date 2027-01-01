@@ -1016,6 +1016,10 @@ final class LauncherModel: ObservableObject {
             ranges = segments
         }
 
+        func covers(_ base: Int) -> Bool {
+            ranges.contains { $0.0.lowerBound <= base && $0.0.upperBound - base >= min(64, total) }
+        }
+
         func window(_ base: Int) -> [ResultRow]? {
             let size = min(64, total)
             guard let (range, offset) = ranges.first(where: {
@@ -1059,7 +1063,7 @@ final class LauncherModel: ObservableObject {
         let line = Data("\(kind)\t\(fileBase)\t\(backend)\t\(rpc)\t\(elapsed)\t\(source)\t\(fileCount)\n".utf8)
         if let handle = try? FileHandle(forWritingTo: url) {
             defer { try? handle.close() }
-            try? handle.seekToEnd()
+            _ = try? handle.seekToEnd()
             try? handle.write(contentsOf: line)
         } else { try? line.write(to: url) }
     }
@@ -1137,7 +1141,7 @@ final class LauncherModel: ObservableObject {
         } else if span.lowerBound > 0 && position - span.lowerBound <= 160 {
             boundary = span.lowerBound
         } else { return }
-        if neighborBatch?.window(max(0, boundary - 32)) != nil { return }
+        if neighborBatch?.covers(max(0, boundary - 32)) == true { return }
         let text = query
         prefetchTask = Task { [weak self] in
             let wire = try? await api.generated.file_window_batch(query: text, token: batch.cursor,

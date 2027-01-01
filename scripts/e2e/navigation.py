@@ -23,7 +23,7 @@ def seed(root):
     # The live catalog and cold-install assertions run before this point.
     # Use synthetic indexed paths; do not create 111,000 filesystem entries.
     db = root / "file-index.sqlite3"
-    if not db.is_file() or not (root / "v3-hit").is_file():
+    if not db.is_file() or not (root / "navigation.tsv").is_file():
         raise RuntimeError("missing active acceptance catalog")
     with sqlite3.connect(db, timeout=30) as conn:
         for size in SIZES:
@@ -50,14 +50,24 @@ def verify(root):
     for size in SIZES:
         groups = {}
         bases = []
+        # The launchers also poll a growing catalog with the window API.
+        # All three drivers start each completed snapshot with Down.
+        # Include every subsequent boundary, including Home and misses.
+        navigating = False
         for line in lines:
             event, base, backend, rpc, local, source, total = line.split("\t")
             if int(total) != size:
+                continue
+            if event == "move":
+                navigating = True
+            if not navigating:
                 continue
             elapsed = int(local) + int(backend) + int(rpc)
             groups.setdefault(event, []).append(elapsed)
             if event == "load":
                 bases.append(int(base))
+                if int(base) > 0:
+                    groups.setdefault("nonzero", []).append(elapsed)
                 groups.setdefault(source, []).append(elapsed)
         for name, samples in groups.items():
             median, tail = stats(samples)
@@ -67,9 +77,10 @@ def verify(root):
                 or not groups.get("frame") or not groups.get("move")):
             failures.append(f"{size} incomplete trace {bases}")
             continue
-        median, tail = stats(groups["load"])
-        if median > 4000 or tail > 8000:
-            failures.append(f"{size} p50={median}us p95={tail}us")
+        for kind in ("load", "nonzero"):
+            median, tail = stats(groups[kind])
+            if median > 4000 or tail > 8000:
+                failures.append(f"{size} {kind} p50={median}us p95={tail}us")
     if failures:
         raise RuntimeError("navigation gate: " + "; ".join(failures))
 
