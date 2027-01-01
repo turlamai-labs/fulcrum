@@ -1288,6 +1288,7 @@ void MainWindow::FinishNativeSetup() {
     auto view = find_file_scroll(self->ResultsList());
     if (!view) return;
     self->file_scroll_hooked_ = true;
+    self->file_view_ = view;
     view.ViewChanged([weak](winrt::Windows::Foundation::IInspectable const& sender, auto const&) {
       auto owner = weak.get();
       if (!owner || owner->actions_mode_ || !owner->files_.active() ||
@@ -1306,6 +1307,7 @@ void MainWindow::FinishNativeSetup() {
       // a pending keyboard ScrollIntoView into another user gesture.
       if (index >= 0 && (index + 1 < first || index > last + 1) &&
           fulcrum::files::Clock::now() >= owner->file_scroll_after_) {
+        owner->input_at_ = fulcrum::files::Clock::now();
         owner->MoveSelection((first + last) / 2 - index);
       }
     });
@@ -2112,6 +2114,7 @@ void MainWindow::PullHostSettings() {
 void MainWindow::QueryBox_TextChanged(
     winrt::Windows::Foundation::IInspectable const&,
     Microsoft::UI::Xaml::Controls::TextChangedEventArgs const&) {
+  pending_file_steps_ = 0;
   ++navigation_epoch_;
   if (is_acceptance_run()) {
     ::RemovePropW(WindowHandle(), L"Fulcrum.Acceptance.FileReply");
@@ -2138,6 +2141,7 @@ void MainWindow::QueryBox_TextChanged(
 void MainWindow::Panel_PreviewKeyDown(
     winrt::Windows::Foundation::IInspectable const&,
     Microsoft::UI::Xaml::Input::KeyRoutedEventArgs const& args) {
+  auto const input = fulcrum::files::Clock::now();
   if (!args.Handled() && files_.active() && !actions_mode_ && !IsImeComposing() &&
       !(::GetAsyncKeyState(VK_CONTROL) & 0x8000) && !(::GetAsyncKeyState(VK_SHIFT) & 0x8000)) {
     using Key = winrt::Windows::System::VirtualKey;
@@ -2153,10 +2157,31 @@ void MainWindow::Panel_PreviewKeyDown(
     }
     if (delta) {
       args.Handled(true);
-      MoveSelection(delta);
+      if (args.KeyStatus().WasKeyDown && delta >= -8 && delta <= 8) {
+        if (pending_file_steps_ && (pending_file_steps_ < 0) != (delta < 0)) FlushFileRepeat();
+        if (!pending_file_steps_) input_at_ = input;
+        pending_file_steps_ += delta;
+        if (!repeat_scheduled_) {
+          repeat_scheduled_ = true;
+          using Target = winrt::Microsoft::UI::Xaml::Media::CompositionTarget;
+          auto token = std::make_shared<winrt::event_token>();
+          *token = Target::Rendering([weak = get_weak(), token](auto const&, auto const&) {
+            Target::Rendering(*token);
+            if (auto self = weak.get()) {
+              self->repeat_scheduled_ = false;
+              self->FlushFileRepeat();
+            }
+          });
+        }
+      } else {
+        FlushFileRepeat();
+        input_at_ = input;
+        MoveSelection(delta);
+      }
       return;
     }
   }
+  FlushFileRepeat();
   if (args.Key() != winrt::Windows::System::VirtualKey::Escape || args.Handled()) return;
   HWND hwnd = WindowHandle();
   auto const visible = winrt::Microsoft::UI::Xaml::Visibility::Visible;
@@ -2292,18 +2317,33 @@ winrt::fire_and_forget MainWindow::SearchAsync(std::wstring query, bool more) {
     fulcrum::files::Page page;
     fulcrum::files::Rows raw_rows;
     if (more) page = files_.page;
-    bool const local = more && page.reuse(token, target, raw_rows);
+    bool const local = more && page.select_cached(token, target);
     if (!local) {
       page = {};
       co_await winrt::resume_background();
       raw_rows = page.fetch<true>(*api, utf8_query, token, target);
     }
     std::vector<rivet_app::ResultRow> rows;
-    rows.reserve(raw_rows.size());
-    for (auto const& cells : raw_rows) {
-      rows.push_back(rivet_app::ResultRow::from(cells));
+    if (local) {
+      int const count = (std::min)(64, page.count);
+      rows.reserve(count);
+      auto first = page.cached_begin();
+      // The cursor pins order. Keep typed rows in the overlap, including
+      // their strings, instead of re-parsing the wire representation.
+      for (int i = 0; i < count; ++i) {
+        int const prior = page.base + i - files_.page.base;
+        if (prior >= 0 && prior < static_cast<int>(rows_.size()) && !actions_mode_)
+          rows.push_back(rows_[prior]);
+        else
+          rows.push_back(rivet_app::ResultRow::from(first[i]));
+      }
+    } else {
+      rows.reserve(raw_rows.size());
+      for (auto const& cells : raw_rows)
+        rows.push_back(rivet_app::ResultRow::from(cells));
     }
-    auto deliver = [weak, rows = std::move(rows), generation, page, more, requested]() mutable {
+    auto converted = fulcrum::files::Clock::now();
+    auto deliver = [weak, rows = std::move(rows), generation, page, more, requested, converted]() mutable {
       if (auto window = weak.get()) {
         // This answer is no longer in flight even when a newer query
         // superseded it; only the matching generation clears the marker.
@@ -2348,14 +2388,14 @@ winrt::fire_and_forget MainWindow::SearchAsync(std::wstring query, bool more) {
             break;
           }
           window->file_hint_ = hint;
-          window->HintBar().Text(hint);
+          if (!nav.active()) window->HintBar().Text(hint);
           window->ApplyResults(std::move(rows));
+          auto const bound = fulcrum::files::Clock::now();
           if (nav.active()) {
             int next = nav.resolve(static_cast<int>(window->rows_.size()));
             if (next >= 0) {
               window->file_scroll_after_ = started + std::chrono::milliseconds{80};
-              window->ResultsList().SelectedIndex(next);
-              window->ResultsList().ScrollIntoView(window->ResultsList().SelectedItem());
+              window->SelectFile(next);
             }
             window->UpdateFilePosition();
             if (!nav.page.busy && nav.wanted != -2) {
@@ -2368,7 +2408,14 @@ winrt::fire_and_forget MainWindow::SearchAsync(std::wstring query, bool more) {
               window->revision_timer_.Interval(std::chrono::milliseconds{nav.page.busy || nav.wanted != -2 ? 100 : 350});
               window->revision_timer_.Start();
             }
-            nav.page.report(started);
+            nav.page.report(started, more ? "load" : "search");
+            if (more && is_acceptance_run()) {
+              auto const origin = window->input_at_ == fulcrum::files::Clock::time_point{}
+                  ? requested : window->input_at_;
+              window->TraceFrame(origin);
+              nav.page.report(bound, "select");
+              if (page.cached) nav.page.report(converted, "bindSelect");
+            }
           }
           nav.loading = false;
           if (is_acceptance_run() &&
@@ -2473,20 +2520,22 @@ void MainWindow::ApplyResults(std::vector<rivet_app::ResultRow> rows,
         return a.id == "file.open" && b.id == a.id && a.badge == b.badge;
       });
   if (reuse) {
-    auto theme = ResultsList().ActualTheme();
     for (std::size_t i = 0; i < rows.size(); ++i) {
-      if (rows_[i].title != rows[i].title || rows_[i].meta != rows[i].meta) {
-        file_titles_[i].Inlines().Clear();
-        fill_highlighted(file_titles_[i], to_wide(rows[i].title), meta_ranges(rows[i].meta, 't'), theme);
-      }
-      if (rows_[i].arg != rows[i].arg || rows_[i].meta != rows[i].meta) {
-        file_paths_[i].Inlines().Clear();
-        fill_highlighted(file_paths_[i], to_wide(rows[i].subtitle), meta_ranges(rows[i].meta, 's'), theme);
-      }
+      auto const& prev = rows_[i];
+      file_dirty_[i] = file_dirty_[i] || prev.title != rows[i].title ||
+          prev.subtitle != rows[i].subtitle || prev.meta != rows[i].meta;
     }
     rows_ = std::move(rows);
+    // XAML virtualizes offscreen items. Their Loaded handlers bind the
+    // latest snapshot before they appear, including after a wheel gesture.
+    for (std::size_t i = 0; i < rows_.size(); ++i)
+      if (file_dirty_[i] && file_titles_[i].IsLoaded()) BindFile(i);
   } else {
     rows_ = std::move(rows);
+    decorated_index_ = -1;
+    file_dirty_.assign(rows_.size(), false);
+    bound_meta_.clear();
+    highlights_.clear();
     auto items = ResultsList().Items();
     file_titles_.clear();
     file_paths_.clear();
@@ -2497,6 +2546,13 @@ void MainWindow::ApplyResults(std::vector<rivet_app::ResultRow> rows,
     for (auto const& row : rows_) {
       auto content = build_row_content(row, ResultsList().ActualTheme(),
                                        sensitive_label);
+      auto const slot = file_titles_.size();
+      bound_meta_.push_back(row.meta);
+      if (row.id == "file.open") {
+        content.title.Loaded([weak = get_weak(), slot](auto const&, auto const&) {
+          if (auto self = weak.get()) self->BindFile(slot);
+        });
+      }
       file_titles_.push_back(content.title);
       file_paths_.push_back(content.subtitle);
       enter_chips_.push_back(content.enter_chip);
@@ -2536,7 +2592,9 @@ void MainWindow::ApplyResults(std::vector<rivet_app::ResultRow> rows,
         }
       }
     }
-    ResultsList().SelectedIndex(preserved >= 0 ? preserved : 0);
+    // A pending page target owns selection. Do not briefly select row zero.
+    if (actions || !files_.active() || files_.wanted == -2)
+      ResultsList().SelectedIndex(preserved >= 0 ? preserved : 0);
     if (preserved > 0 && (!files_.active() || files_.wanted == -2)) {
       ResultsList().ScrollIntoView(ResultsList().SelectedItem());
     }
@@ -2556,7 +2614,9 @@ void MainWindow::ApplyResults(std::vector<rivet_app::ResultRow> rows,
 
 void MainWindow::UpdateEnterChips() {
   auto const selected = ResultsList().SelectedIndex();
-  for (std::size_t i = 0; i < enter_chips_.size(); ++i) {
+  auto update = [&](int index) {
+    if (index < 0 || index >= static_cast<int>(enter_chips_.size())) return;
+    auto const i = static_cast<std::size_t>(index);
     const bool is_selected = static_cast<int>(i) == selected;
     enter_chips_[i].Visibility(
         is_selected ? winrt::Microsoft::UI::Xaml::Visibility::Visible
@@ -2576,7 +2636,10 @@ void MainWindow::UpdateEnterChips() {
           ring ? winrt::Microsoft::UI::Xaml::Visibility::Visible
                : winrt::Microsoft::UI::Xaml::Visibility::Collapsed);
     }
-  }
+  };
+  if (decorated_index_ != selected) update(decorated_index_);
+  update(selected);
+  decorated_index_ = selected;
 }
 
 bool MainWindow::IsImeComposing() {
@@ -2676,6 +2739,89 @@ winrt::fire_and_forget MainWindow::PrefetchFiles(int target) {
   });
 }
 
+void MainWindow::FlushFileRepeat() {
+  auto steps = std::exchange(pending_file_steps_, 0);
+  if (steps && files_.active() && !actions_mode_) MoveSelection(steps);
+}
+
+void MainWindow::TraceFrame(fulcrum::files::Clock::time_point start) {
+  using Target = winrt::Microsoft::UI::Xaml::Media::CompositionTarget;
+  auto token = std::make_shared<winrt::event_token>();
+  *token = Target::Rendering([page = files_.page, token, start](auto const&, auto const&) {
+    Target::Rendering(*token);
+    page.report(start, "frame");
+  });
+}
+
+void MainWindow::BindFile(std::size_t i) {
+  if (i >= rows_.size() || i >= file_dirty_.size() || !file_dirty_[i]) return;
+  auto const& row = rows_[i];
+  auto const theme = ResultsList().ActualTheme();
+  auto bind = [&](auto const& block, std::string const& value, char field) {
+    auto const key = field + row.meta;
+    if (highlights_.size() >= 256) highlights_.clear();
+    auto found = highlights_.find(key);
+    if (found == highlights_.end())
+      found = highlights_.emplace(key, meta_ranges(row.meta, field)).first;
+    auto const& spans = found->second;
+    auto const text = to_wide(value);
+    if (spans.empty()) {
+      if (bound_meta_[i] != row.meta) block.Inlines().Clear();
+      block.Text(text);
+      return;
+    }
+    auto runs = block.Inlines();
+    // A stable run layout keeps brushes, weights and unchanged text.
+    if (bound_meta_[i] == row.meta) {
+      std::size_t pos = 0;
+      std::uint32_t slot = 0;
+      auto set = [&](std::size_t from, std::size_t to) {
+        if (to <= from) return;
+        if (slot < runs.Size()) {
+          auto run = runs.GetAt(slot).template as<winrt::Microsoft::UI::Xaml::Documents::Run>();
+          auto part = text.substr(from, to - from);
+          if (std::wstring_view(run.Text()) != part) run.Text(part);
+        }
+        ++slot;
+      };
+      for (auto const& [begin, length] : spans) {
+        if (begin < pos || begin >= text.size()) continue;
+        set(pos, begin);
+        pos = (std::min)(text.size(), begin + length);
+        set(begin, pos);
+      }
+      set(pos, text.size());
+      if (slot == runs.Size()) return;
+    }
+    runs.Clear();
+    fill_highlighted(block, text, spans, theme);
+  };
+  bind(file_titles_[i], row.title, 't');
+  bind(file_paths_[i], row.subtitle.empty() ? row.kind : row.subtitle, 's');
+  bound_meta_[i] = row.meta;
+  file_dirty_[i] = false;
+}
+
+void MainWindow::SelectFile(int index) {
+  auto list = ResultsList();
+  BindFile(static_cast<std::size_t>(index));
+  if (list.SelectedIndex() != index) list.SelectedIndex(index);
+  auto view = file_view_;
+  if (!view || view.ExtentHeight() <= 0 || view.ViewportHeight() <= 0) {
+    list.ScrollIntoView(list.SelectedItem());
+    return;
+  }
+  // Single-line file cells share one height. Only scroll if outside the
+  // viewport and avoid ScrollIntoView's synchronous realization pass.
+  auto const height = view.ViewportHeight();
+  auto const step = view.ExtentHeight() / rows_.size();
+  auto const top = view.VerticalOffset();
+  auto dest = top;
+  if (index * step < top) dest = index * step;
+  else if ((index + 1) * step > top + height) dest = (index + 1) * step - height;
+  if (dest != top) view.ChangeView(nullptr, dest, nullptr, true);
+}
+
 void MainWindow::MoveSelection(int delta) {
   auto const count = static_cast<int>(rows_.size());
   if (count == 0) {
@@ -2688,8 +2834,7 @@ void MainWindow::MoveSelection(int delta) {
     files_.move(current, delta);
     int next = files_.resolve(count);
     if (next >= 0) {
-      ResultsList().SelectedIndex(next);
-      ResultsList().ScrollIntoView(ResultsList().SelectedItem());
+      SelectFile(next);
     }
     if (next >= 0) files_.page.report(start, "move");
     // Home navigates the current snapshot immediately. Only refresh
