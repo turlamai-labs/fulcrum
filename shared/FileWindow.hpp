@@ -14,6 +14,7 @@
 #include <utility>
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <vector>
 
 // Both native lists display one overlapping window. The backend owns file
@@ -131,9 +132,10 @@ struct Page {
     return true;
   }
 
-  void report(Clock::time_point start, char const* event = "load") const {
+  void report(Clock::time_point start, char const* event = "load",
+              Clock::time_point stop = Clock::now()) const {
     // Only the isolated accessibility run writes numeric latency samples.
-    auto render = micros(start);
+    auto render = std::chrono::duration_cast<std::chrono::microseconds>(stop - start).count();
 #ifdef _WIN32
     wchar_t enabled[4]{};
     if (::GetEnvironmentVariableW(L"FULCRUM_V3_EVIDENCE", enabled, 4) != 1 || enabled[0] != L'1') return;
@@ -148,7 +150,7 @@ struct Page {
     if (!dir || !*dir) return;
 #endif
     std::ofstream out(std::filesystem::path(dir) / "navigation.tsv", std::ios::app);
-    bool load = event[0] == 'l' || event[0] == 's';
+    bool load = std::string_view(event) == "load" || std::string_view(event) == "search";
     out << event << '\t' << base << '\t' << (load ? backend_us : 0)
         << '\t' << (load ? rpc_us : 0) << '\t' << render
         << '\t' << (!load ? "local" : cached ? "cache" : "remote") << '\t' << count << '\n';

@@ -633,7 +633,30 @@ try {
         if ((Find-ById $window 'StatusText').Current.Name -eq 'No secondary actions for this result') {
             throw 'An empty actions notice survived Escape into file browsing'
         }
+        function Assert-VisibleFile([string]$Name) {
+            [void](Wait-Until "visible selected file $Name" {
+                $list = Find-ById $window 'ResultsList'
+                $match = Find-ByNameFragment $list $Name
+                if (!$match -or $match.Current.IsOffscreen) { return $false }
+                $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
+                while ($match -and ![System.Windows.Automation.Automation]::Compare($match, $list)) {
+                    $pattern = $null
+                    if ($match.TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern, [ref]$pattern)) {
+                        return ([System.Windows.Automation.SelectionItemPattern]$pattern).Current.IsSelected
+                    }
+                    $match = $walker.GetParent($match)
+                }
+                $false
+            } -TimeoutSeconds 8)
+        }
+        Assert-VisibleFile "$navPrefix-256.txt"
         Save-TestWindow $window.Current.BoundingRectangle 'find-257.png'
+        [System.Windows.Forms.SendKeys]::SendWait('{PGUP 24}')
+        Assert-FilePosition 65 321 $navPrefix
+        Assert-VisibleFile "$navPrefix-064.txt"
+        [System.Windows.Forms.SendKeys]::SendWait('{PGDN 24}')
+        Assert-FilePosition 257 321 $navPrefix
+        Assert-VisibleFile "$navPrefix-256.txt"
         foreach ($iteration in 1..10) {
             [System.Windows.Forms.SendKeys]::SendWait('{END}')
             Assert-FilePosition 321 321 $navPrefix
