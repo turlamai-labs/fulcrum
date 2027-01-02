@@ -6,7 +6,7 @@ independently per platform packaging run.
 
 ## [Unreleased]
 
-## [0.21.2] - 2027-01-01
+## [0.21.2] - 2027-01-02
 
 ### English
 
