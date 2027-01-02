@@ -12,7 +12,7 @@
 
 (require racket/list racket/string)
 
-(provide spread-drive-hits
+(provide portable-file-name path-parts spread-drive-hits
          windows-path-form?
          normalize-file-path
          file-path-key)
@@ -63,3 +63,11 @@
         (cond
           [pending (hash-set! by-name key (cdr pending)) (car pending)]
           [else hit]))))
+
+;; Decide by the input spelling. Tests and OS providers can supply either
+;; spelling on any host. A POSIX basename may itself contain backslashes.
+(define (path-parts path)
+  (regexp-split (if (windows-path-form? path) #px"[/\\\\]+" #px"/+") path))
+
+(define (portable-file-name path)
+  (last (path-parts path)))

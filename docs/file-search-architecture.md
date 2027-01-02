@@ -26,8 +26,10 @@ names and paths never enter Fulcrum sync or telemetry.
 ## Current slice (schema 5)
 
 `file-index.sqlite3` is a rebuildable local B-tree of file names and paths.
-The first `find` query starts a cancellable background inventory of Desktop,
-Documents and Downloads, plus OneDrive/iCloud/XDG equivalents when present.
+Each desktop backend starts a single inventory worker shortly after backend launch. A
+first query racing startup joins that worker. Windows rotates through priority
+roots, known folders, current-user project directories, the remainder of
+the profile and fixed drives. macOS and Linux use the configured priority and known folders.
 It writes bounded batches and tags every row with a root and generation; only
 a successfully completed root scan prunes unseen paths, so cancellation or an
 I/O failure cannot turn a partial scan into mass deletion. Dependency/cache
@@ -44,8 +46,28 @@ inside the walker's ignored trees, and adopt or prune platform-learned
 Exact and filename-prefix queries are merged with fresh platform candidates
 and ranked by the common Racket ranker. Cached candidates rescue a query when
 the platform process times out or its tool is temporarily unavailable. The
-catalog is rescanned once per process after its first file query; host-native
-change streams are not wired yet.
+WinUI host sends directory changes over RVT1. The backend reconciles
+the directory and bumps the open query revision.
+
+### Production segments
+
+All three desktop hosts share the V3 reader for substring and pinyin
+postings. The existing database is upgraded in place. New paths start
+in a searchable delta. A background worker builds immutable segments of
+up to 16,384 paths, then commits the blob and membership together in
+SQLite. Queries use a single read transaction, validate candidate
+membership and merge pending paths. B-tree range seeks preserve exact
+name pagination and prevent frequent prefixes from hiding exact matches.
+Deletion triggers count tombstones. The worker repacks segments at 25%
+dead records. Missing resident data or failed decoding falls back to
+the catalog during load or repair. The separate manifest/WAL store
+remains experimental.
+
+An explicit `find` query goes straight to the file provider. The shared
+ranker consumes the merged candidates. Only Windows catalogs treat a
+backslash as a separator. POSIX catalogs retain distinct path spellings.
+In isolated packaged acceptance, `v3-hit` records one successful lookup
+of a live segment candidate without recording the query or the result.
 
 Schema 4 adds a sparse pinyin term table for Chinese basenames. Tone-free full
 pinyin and initials are generated offline from a pinned MIT-licensed dataset;
@@ -95,7 +117,7 @@ as a content-search and recovery source. The target budgets at one million
 paths are: less than 150 MiB on disk, less than 80 MiB steady-state RAM, and a
 useful progressive result before a first scan completes.
 
-## Experimental segment implementation
+## Segment format and experimental standalone store
 
 The dedicated immutable segment core landed in #273; #274 adds a versioned
 binary container and validated restoration. #281 imports a point-in-time,
@@ -110,8 +132,7 @@ a four-byte payload length and a 20-byte SHA-1 corruption checksum. The
 payload limit is 512 MiB. Same-directory temporary-file replacement protects
 against ordinary interrupted writes; it does not yet guarantee power-loss
 durability. The checksum is not authentication. Loading validates and copies
-individual sections; it is not memory mapping. SQLite remains authoritative;
-no production search routing has changed.
+individual sections; it is not memory mapping. SQLite owns membership and path metadata for the production reader.
 
 The experimental store binds every ordinal mutation to the generation
 captured by the reader. Compaction assigns new ordinals; a delayed mutation
@@ -136,40 +157,36 @@ No measured speed, memory or disk improvement is claimed until runs finish.
 
 ### Windows
 
-- Initial inventory: use NTFS volume records/USN journal where available for
-  fast enumeration, with a permission-safe directory walker for unsupported
-  filesystems and user-selected network/removable roots.
-- Changes: persist the journal cursor and replay USN records after restart;
-  fall back to `ReadDirectoryChangesW` for roots without a journal and perform
-  periodic reconciliation after overflow or volume identity changes.
-- Secondary source: query Windows Search through its documented
-  `ISearchQueryHelper`/`SYSTEMINDEX` interface for content and recovery. The
-  PowerShell/OLE DB path remains a compatibility fallback, not the warm path.
+- Native fixed-drive discovery and FindFirstFileExW listings require no
+  elevation. Shallow results are published before deeper enumeration.
+- When read-only volume access and the journal are available,
+  FSCTL_ENUM_USN_DATA reads directory records and then names. Directory
+  scope and access checks run before publication. A journal checkpoint
+  is committed only after a successful pass. FSCTL_READ_USN_JOURNAL
+  identifies changed parents on restart. Journal discontinuity, missing
+  parents and directory moves require fresh enumeration. Native Windows
+  watchers handle changes while the launcher runs.
+- SYSTEMINDEX and bounded folder searches can supplement short pages.
+  Network shares are excluded from automatic volume indexing.
 - Paths: preserve display spelling, normalize separators only for matching,
   retain volume identity, and handle drive, UNC and long-path forms.
 
 ### macOS
 
-- Initial inventory: enumerate allowed roots progressively; do not block app
-  startup or require Full Disk Access for ordinary use.
-- Changes: consume FSEvents with persisted event IDs, mark roots dirty on
-  dropped/coalesced events, then reconcile only those roots.
-- Secondary source: use `NSMetadataQuery`/Spotlight for content, tags and
-  recovery candidates. Spotlight availability must not determine whether the
-  local filename index can answer.
-- Respect privacy/TCC exclusions and surface a scoped explanation rather than
-  repeatedly prompting for broader access.
+- The startup scan covers priority and known folders, including available
+  iCloud Desktop and Documents. Spotlight can supplement filename matches.
+- The Swift host sends directory-level FSEvents over the same RVT1
+  reconciliation API as Windows. Events are coalesced in memory. A fresh
+  scan at startup repairs missed changes. Event IDs are not persisted.
 
 ### Linux
 
-- Initial inventory: walk configured roots with `.gitignore`-style ignore
-  rules and filesystem-boundary controls. Import `plocate` candidates when
-  present to accelerate a cold start, but never require it.
-- Changes: use inotify for selected directory trees, detect queue overflow and
-  watch-limit exhaustion, then reconcile. Large/unwatchable roots use bounded
-  periodic scans; mounts and network shares are explicit scopes.
-- Secondary source: `plocate` is filename-only; Recoll can be an optional
-  content provider. Neither defines Fulcrum ranking or result semantics.
+- The startup scan includes priority folders and localized XDG directories.
+  The inotify monitor registers directories before listing them, drains
+  pending changes after the scan and rechecks watched directories on
+  overflow. Watch-limit exhaustion marks the catalog partial.
+- `locate` (including plocate) or a bounded `find` can provide additional
+  candidates. The local reader works without those tools.
 
 ## Open-source lessons and licensing boundary
 

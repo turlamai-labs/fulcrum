@@ -87,6 +87,18 @@
      if(files&&!e.repeat&&(e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='k'&&files.open($('.row.selected',panel),true)){e.preventDefault();return}
      if(e.metaKey||e.ctrlKey||e.altKey)return;
      const visible=rows.filter(r=>!r.hidden&&!r.classList.contains('disabled'));let i=visible.findIndex(r=>r.classList.contains('selected'));
+     if(files && /^find +./i.test(text($('.query .q',panel))) && visible.length && !e.shiftKey) {
+       const destinations={PageUp:i-8,PageDown:i+8,Home:0,End:visible.length-1,ArrowDown:i+1,ArrowUp:i-1};
+       if(Object.hasOwn(destinations,e.key)){
+         e.preventDefault();
+         i=Math.max(0,Math.min(visible.length-1,destinations[e.key]));
+         selectRows(rows,visible[i]);
+         visible[i].scrollIntoView({block:'nearest'});
+         if(!e.target.matches('[contenteditable]'))visible[i].focus();
+         $('.foot .status',panel).textContent=(i+1)+' / '+visible.length;
+         return;
+       }
+     }
      if((e.key==='ArrowDown'||e.key==='ArrowUp')&&visible.length){e.preventDefault();i=i<0?(e.key==='ArrowDown'?0:visible.length-1):(i+(e.key==='ArrowDown'?1:-1)+visible.length)%visible.length;selectRows(rows,visible[i]);if(files&&e.target.matches('[contenteditable]'))visible[i]?.scrollIntoView({block:'nearest'});else visible[i]?.focus()}
      if(e.key==='Enter'&&!e.target.closest('.row')){e.preventDefault();(visible[i]||visible[0])?.click()}
      if(e.key==='Escape'){

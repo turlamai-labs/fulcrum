@@ -7,8 +7,8 @@ public enum RivetGeneratedConfig {
     public static let moduleName = "backend"
     public static let entryName = "start"
     public static let displayName = "Fulcrum"
-    public static let version = "0.20.2"
-    public static let build: Int64 = 40
+    public static let version = "0.21.1"
+    public static let build: Int64 = 42
     public static let identifier = "site.jrtx.fulcrum"
     public static let releaseChannel = "stable"
 }
@@ -196,6 +196,14 @@ public struct RivetAPI: Sendable {
     public func clipboard_reveal(id: String) async throws -> String {
         let rivetResult = try await client.call("clipboard-reveal", arguments: [encode_String(id)])
         return try decode_String(rivetResult)
+    }
+    public func file_window(query: String, token: String, target: Int64) async throws -> [[String]] {
+        let rivetResult = try await client.call("file-window", arguments: [encode_String(query), encode_String(token), encode_Int64(target)])
+        return try decode__List_List_String_(rivetResult)
+    }
+    public func file_window_batch(query: String, token: String, target: Int64) async throws -> [[String]] {
+        let rivetResult = try await client.call("file-window-batch", arguments: [encode_String(query), encode_String(token), encode_Int64(target)])
+        return try decode__List_List_String_(rivetResult)
     }
     public func fs_reconcile(dir: String) async throws -> String {
         let rivetResult = try await client.call("fs-reconcile", arguments: [encode_String(dir)])

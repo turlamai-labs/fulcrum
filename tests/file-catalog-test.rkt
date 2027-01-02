@@ -304,6 +304,7 @@
   (check-false (catalog-root-contains? "C:\\Users\\me\\Desktop"
                                        "C:\\Users\\me\\DesktopBackup\\x"))
   (check-false (catalog-root-contains? "D:\\" "C:\\Work"))
+  (check-false (catalog-root-contains? "/home/me/Documents" "/home/me/Documents\\other"))
   (check-true (catalog-root-contains? "/home/me/Documents"
                                       "/home/me/Documents/notes"))
   (check-false (catalog-root-contains? "/home/me/Documents"

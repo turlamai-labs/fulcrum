@@ -151,7 +151,9 @@ jobs:
         if: matrix.platform != 'linux'
         uses: Bogdanp/setup-racket@v1.15
         with:
-          version: stable
+          # Match the 0.20.2 Windows runtime. An older SQLite DLL can be
+          # skipped by MSI costing and then removed with the previous product.
+          version: ${{ matrix.platform == 'windows' && '9.4' || '9.3' }}
           distribution: full
           # macOS packaging must be arch-native: without this the runner
           # builds under Rosetta and ships an x86_64 app (the PodLens
@@ -165,6 +167,7 @@ jobs:
             build-essential cmake pkg-config \
             libgtk-4-dev libglib2.0-dev zlib1g-dev liblz4-dev libncurses-dev \
             libxtst-dev \
+            libsecret-1-dev weston xvfb xauth xdotool dbus-daemon at-spi2-core python3-pyatspi \
             rpm desktop-file-utils
       - name: Set up embeddable Racket CS (Linux)
         if: matrix.platform == 'linux'
@@ -417,7 +420,7 @@ jobs:
           $msi = @(Get-ChildItem -Path 'dist/fulcrum-*-windows-*.msi' -File)
           if ($msi.Count -ne 1) { throw 'Expected exactly one candidate MSI' }
           $version = (Get-Content -Raw VERSION).Trim()
-          ./scripts/acceptance/windows-msi-upgrade-smoke.ps1 -OldVersion '0.20.1' -NewVersion $version -CandidateMsi $msi[0].FullName -CheckEvents
+          ./scripts/acceptance/windows-msi-upgrade-smoke.ps1 -OldVersion '0.21.0' -NewVersion $version -CandidateMsi $msi[0].FullName -CheckEvents
       - name: Verify mounted Finder DMG installer
         if: matrix.platform == 'macos'
         shell: bash
@@ -433,6 +436,15 @@ jobs:
             xcrun stapler validate "${dmg[0]}"
             spctl --assess --type open --context context:primary-signature "${dmg[0]}"
           fi
+      - name: Install and exercise the macOS candidate and restore the baseline
+        if: matrix.platform == 'macos' && env.MACOS_SIGNING_CONFIGURED == 'true'
+        run: bash scripts/acceptance/macos-candidate.sh dist/fulcrum-*.dmg
+      - name: Exercise the Linux candidate and verify AppImage rollback
+        if: matrix.platform == 'linux'
+        shell: bash
+        run: |
+          cmake --build .rivet/build/linux --target fulcrum-appimage-real-upgrade-test
+          bash scripts/acceptance/linux-appimage-upgrade-smoke.sh "${{ matrix.arch }}" dist/fulcrum-*.AppImage
       # Versioned + architecture-suffixed names are the release contract: the
       # channel manifest (.github/sign-manifest.rkt) pins exactly these names,
       # and the mac zip doubles as the portable build the update feed serves.
@@ -508,7 +520,7 @@ jobs:
       - name: Install Racket
         uses: Bogdanp/setup-racket@v1.15
         with:
-          version: stable
+          version: '9.3'
           distribution: full
       - name: Install Rivet (catalog)
         run: |
@@ -581,6 +593,8 @@ jobs:
           tag_version="${GITHUB_REF_NAME#v}"
           version="${tag_version%%-rc.*}"
           python3 scripts/check_release_public_assets.py "$version" public
+          awk -v heading="[$version]" '/^## / {if (show) exit; show=($2 == heading); next} show' CHANGELOG.md > release-notes.md
+          grep -q '[^[:space:]]' release-notes.md
           (cd public && sha256sum -c SHA256SUMS)
           ls -la public/
       # Family standard (movebit-origin): every public release asset carries
@@ -602,6 +616,7 @@ jobs:
           draft: true
           prerelease: ${{ contains(github.ref_name, '-rc.') }}
           make_latest: ${{ contains(github.ref_name, '-rc.') && 'false' || 'true' }}
+          body_path: release-notes.md
           generate_release_notes: true
           files: |
             public/fulcrum-*

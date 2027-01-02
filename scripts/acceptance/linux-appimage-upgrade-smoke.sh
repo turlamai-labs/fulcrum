@@ -10,6 +10,11 @@ esac
 
 old_version="0.13.1"
 new_version="0.13.2"
+candidate="${2:-}"
+if [[ -n "$candidate" ]]; then
+  old_version=0.21.0
+  new_version="$(tr -d '[:space:]' < VERSION)"
+fi
 work="$(mktemp -d "${RUNNER_TEMP:-/tmp}/fulcrum-appimage-e2e.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
 
@@ -19,10 +24,17 @@ fetch_release() {
   local base="https://github.com/turlamai-labs/fulcrum/releases/download/v${version}"
   curl --fail --location --silent --show-error --retry 4 \
     --connect-timeout 15 --max-time 300 "$base/$filename" -o "$work/$filename"
-  curl --fail --location --silent --show-error --retry 4 \
-    --connect-timeout 15 --max-time 60 "$base/$filename.sha256" -o "$work/$filename.sha256"
   local expected actual
-  expected="$(awk 'NR == 1 { print $1 }' "$work/$filename.sha256")"
+  if [[ "$version" == 0.21.0 ]]; then
+    case "$arch" in
+      x64) expected=ace86a8466a790eba5a536e0b9683c01cab38d9faccc1eae756e47cd007242bf ;;
+      arm64) expected=7d00c4c8d54b398558aca1f66b812f7ef5ddfb6fb19807c009a7ea96d9c4f6c7 ;;
+    esac
+  else
+    curl --fail --location --silent --show-error --retry 4 \
+      --connect-timeout 15 --max-time 60 "$base/$filename.sha256" -o "$work/$filename.sha256"
+    expected="$(awk 'NR == 1 { print $1 }' "$work/$filename.sha256")"
+  fi
   if [[ ! "$expected" =~ ^[[:xdigit:]]{64}$ ]]; then
     echo "invalid official SHA-256 sidecar for $filename" >&2
     exit 1
@@ -37,9 +49,19 @@ fetch_release() {
 }
 
 old_app="$(fetch_release "$old_version")"
-new_app="$(fetch_release "$new_version")"
 new_filename="fulcrum-${new_version}-${suffix}"
-new_sha="$(awk 'NR == 1 { print $1 }' "$work/$new_filename.sha256")"
+if [[ -n "$candidate" ]]; then
+  [[ "$#" == 2 && "$(basename "$candidate")" == "$new_filename" ]]
+  new_app="$work/$new_filename"
+  install -m755 "$candidate" "$new_app"
+  new_sha="$(sha256sum "$candidate" | awk '{print $1}')"
+  echo "Candidate AppImage SHA256 $new_sha"
+  (cd "$work" && "$new_app" --appimage-extract >/dev/null)
+  dbus-run-session -- bash scripts/e2e/e2e-linux.sh "$work/squashfs-root/AppRun" "$work/squashfs-root/usr/bin/RivetHost"
+else
+  new_app="$(fetch_release "$new_version")"
+  new_sha="$(awk 'NR == 1 { print $1 }' "$work/$new_filename.sha256")"
+fi
 
 # Run the real AppImage runtime in extraction mode so hosted CI does not need
 # FUSE privileges. xvfb + a private D-Bus session let the new GTK application

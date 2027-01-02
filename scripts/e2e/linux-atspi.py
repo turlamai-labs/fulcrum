@@ -158,8 +158,8 @@ def main():
     subprocess.run(["xdotool", "key", "--clearmodifiers", "ctrl+a"],
                    check=True, env=keyboard_env)
     subprocess.run(["xdotool", "type", "--clearmodifiers", "--delay", "35",
-                    "find fulcrumcatalogprobe"], check=True, env=keyboard_env)
-    wait_for("typed file query", lambda: text(query) == "find fulcrumcatalogprobe")
+                    "find catalogprobe"], check=True, env=keyboard_env)
+    wait_for("typed file query", lambda: text(query) == "find catalogprobe")
     wait_for("localized file result", lambda: contains(window, "fulcrumcatalogprobe 雷达.txt"))
     # Do not type again. Only a live catalog notification can refresh this
     # warm query. Keep a sentinel in every assertion to rule out a blank UI.
@@ -175,7 +175,23 @@ def main():
     renamed.unlink()
     wait_for("live delete", lambda: contains(window, sentinel) and
              not contains(window, renamed.name), timeout=12)
-    assert text(query) == "find fulcrumcatalogprobe"
+    assert text(query) == "find catalogprobe"
+    replace_query("find fcnavprobe")
+    def at_position(index):
+        return text(query) == "find fcnavprobe" and any(
+            (node.name or "").startswith(f"{index} / 321") for node in walk(window))
+    wait_for("first file", lambda: at_position(1))
+    for key, count, expected in [("Page_Down", 1, 9), ("Page_Down", 7, 65),
+                                 ("Page_Down", 24, 257), ("End", 1, 321),
+                                 ("Page_Up", 1, 313), ("Home", 1, 1)]:
+        keys(*([key] * count))
+        wait_for(f"{key} to {expected}", lambda: at_position(expected), timeout=15)
+    for _ in range(10):
+        keys("End")
+        wait_for("last file", lambda: at_position(321))
+        keys("Home")
+        wait_for("first file", lambda: at_position(1))
+    print("e2e: GTK4 continuous 321 matches with unchanged query")
     # Open Settings through the real launcher command, using the same
     # Wayland seat that was already verified by the calculator test.
     subprocess.run(["xdotool", "key", "--clearmodifiers", "ctrl+a"], check=True, env=keyboard_env)
@@ -331,6 +347,6 @@ def main():
     press_step(2, "trim", ("↑", "workflow-move-up-2"))
     wait_for("persisted reordered steps", lambda:
         step_visible(1, "trim") and step_visible(2, "upper"))
-    (args.output / "interaction-trace.json").write_text(json.dumps({"platform": "linux", "actions": ["summon:activation-handler", "type-via-weston-seat:12*12", "find:localized-file", "live:create-rename-delete", "workflow:create-edit-cancel-reorder"], "assertions": ["packaged GTK4 panel started hidden and was summoned through the global-hotkey activation handoff", "summoned panel remained visible after the focus-loss debounce", "FulcrumQuery held keyboard focus", "XTest input crossed the nested Weston Wayland seat and RVT1 into the embedded backend", "native result list contains 144", "localized Downloads file found", "workflow rows reflect saved edits and order"]}, indent=2), encoding="utf-8")
+    (args.output / "interaction-trace.json").write_text(json.dumps({"platform": "linux", "actions": ["summon:activation-handler", "type-via-weston-seat:12*12", "find:localized-file", "live:create-rename-delete", "navigate:1-9-65-257-321-313-1", "workflow:create-edit-cancel-reorder"], "assertions": ["packaged GTK4 panel started hidden and was summoned through the global-hotkey activation handoff", "summoned panel remained visible after the focus-loss debounce", "FulcrumQuery held keyboard focus", "XTest input crossed the nested Weston Wayland seat and RVT1 into the embedded backend", "native result list contains 144", "localized Downloads file found", "workflow rows reflect saved edits and order"]}, indent=2), encoding="utf-8")
 
 if __name__ == "__main__": main()

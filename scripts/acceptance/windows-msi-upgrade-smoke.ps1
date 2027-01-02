@@ -57,9 +57,22 @@ function Require-InstalledVersion([string]$version) {
   Write-Host "PASS: installed Fulcrum $version with one MSI registration and executable"
 }
 
+function Get-InstalledSQLite {
+  $files = @(Get-ChildItem -LiteralPath (Join-Path $env:ProgramFiles 'Fulcrum') -Filter sqlite3.dll -File -Recurse)
+  if ($files.Count -ne 1) { throw "Expected one installed SQLite library, got $($files.Count)" }
+  $file = $files[0]
+  $hash = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash
+  Write-Host "Installed SQLite $($file.VersionInfo.FileVersion) SHA256 $hash"
+  return $hash
+}
+
 function Assert-InstalledColdLaunch([string]$label) {
   $exe = Join-Path $env:ProgramFiles "Fulcrum\\RivetHost.exe"
   $dataDir = Join-Path $root "user-data"
+  $fixture = $null
+  if ($label -eq "clean-candidate") {
+    $dataDir = Join-Path $root "clean-user-data"
+  }
   New-Item -ItemType Directory -Path $dataDir -Force | Out-Null
   $savedData = $env:FULCRUM_DATA_DIR
   $savedInstance = $env:FULCRUM_INSTANCE_ID
@@ -70,8 +83,19 @@ function Assert-InstalledColdLaunch([string]$label) {
     # actual copy the MSI placed in Program Files.
     $env:FULCRUM_DATA_DIR = $dataDir
     $env:FULCRUM_INSTANCE_ID = "site.jrtx.fulcrum.installed-smoke.$PID"
+    if ($label -eq "clean-candidate") {
+      $folder = Join-Path $env:USERPROFILE ("source\repos\fc-msi-" + [guid]::NewGuid().ToString("N"))
+      $fixture = New-Item -ItemType Directory -Path $folder -ErrorAction Stop
+      $sample = Join-Path $fixture.FullName "main.c"
+      Set-Content -LiteralPath $sample -Value 'int first;' -Encoding ascii
+    }
     $stdout = Join-Path $root ("startup-" + $label + ".stdout.log")
     $stderr = Join-Path $root ("startup-" + $label + ".stderr.log")
+    # Prime the clipboard before startup so the test does not publish
+    # a clipboard event between the focus check and the first key.
+    if ($CheckEvents -and $label -in @("upgraded-install", "direct-relaunch")) {
+      Set-Clipboard -Value "pending-$label"
+    }
     $process = Start-Process -FilePath $exe -PassThru `
       -RedirectStandardOutput $stdout `
       -RedirectStandardError $stderr
@@ -97,6 +121,9 @@ function Assert-InstalledColdLaunch([string]$label) {
     while ([DateTime]::UtcNow -lt $deadline) {
       $process.Refresh()
       if ($process.HasExited) {
+        foreach ($log in @($stdout, $stderr)) {
+          Get-Content -LiteralPath $log -Tail 30 -ErrorAction SilentlyContinue | ForEach-Object { Write-Host $_ }
+        }
         throw "Installed Fulcrum ($label) exited before presenting its launcher (exit $($process.ExitCode))"
       }
       try {
@@ -171,11 +198,50 @@ function Assert-InstalledColdLaunch([string]$label) {
       # Check the first post-upgrade process before any restart can hide
       # a broken backend event channel. Never type into another process.
       $query.SetFocus()
-      if (-not $query.Current.HasKeyboardFocus) { throw "Query focus missing on $label" }
+      $focusDeadline = [DateTime]::UtcNow.AddSeconds(5)
+      $stable = 0
+      do {
+        $focused = [System.Windows.Automation.AutomationElement]::FocusedElement
+        if ($query.Current.HasKeyboardFocus -and $focused -and $focused.Current.ProcessId -eq $process.Id) {
+          $stable++
+        } else {
+          $stable = 0
+        }
+        if ($stable -ge 3) { break }
+        Start-Sleep -Milliseconds 100
+      } while ([DateTime]::UtcNow -lt $focusDeadline)
+      if ($stable -lt 3) { throw "Installed query never acquired stable focus on $label" }
+      if ($label -eq "clean-candidate") {
+        [System.Windows.Forms.SendKeys]::SendWait('find main.c')
+        $match = [System.Windows.Automation.PropertyCondition]::new(
+          [System.Windows.Automation.AutomationElement]::NameProperty, $sample)
+        $deadline = [DateTime]::UtcNow.AddSeconds(20)
+        do {
+          $hit = $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $match)
+          if ($hit) { break }
+          Start-Sleep -Milliseconds 100
+        } while ([DateTime]::UtcNow -lt $deadline)
+        if (-not $hit) { throw 'Installed launcher did not find the exact main.c path' }
+        Write-Host "PASS: clean MSI found $sample without retyping"
+        return
+      }
       $expression = if ($label -eq "direct-relaunch") { "13*13" } else { "12*12" }
       $expected = if ($label -eq "direct-relaunch") { "169" } else { "144" }
-      Set-Clipboard -Value "pending-$label"
-      [System.Windows.Forms.SendKeys]::SendWait($expression)
+      # Keep the original process. Each edit must reach this launcher's
+      # query box before sending the next key, without a second attempt.
+      $valuePattern = $query.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
+      [System.Windows.Forms.SendKeys]::SendWait('^a')
+      $typed = ""
+      foreach ($character in $expression.ToCharArray()) {
+        if (!$query.Current.HasKeyboardFocus) { throw "Query lost focus during input on $label" }
+        $typed += $character
+        [System.Windows.Forms.SendKeys]::SendWait([string]$character)
+        $editDeadline = [DateTime]::UtcNow.AddSeconds(5)
+        while ($valuePattern.Current.Value -ne $typed -and [DateTime]::UtcNow -lt $editDeadline) {
+          Start-Sleep -Milliseconds 50
+        }
+        if ($valuePattern.Current.Value -ne $typed) { throw "Query did not receive edit $($typed.Length) on $label" }
+      }
       $resultCondition = [System.Windows.Automation.Condition]::TrueCondition
       $deadline = [DateTime]::UtcNow.AddSeconds(20)
       do {
@@ -184,9 +250,8 @@ function Assert-InstalledColdLaunch([string]$label) {
         if ($null -ne $result) { break }
         Start-Sleep -Milliseconds 150
       } while ([DateTime]::UtcNow -lt $deadline)
-      if ($null -eq $result -or -not $query.Current.HasKeyboardFocus) {
-        throw "Missing calculator result or lost focus on $label"
-      }
+      if ($null -eq $result) { throw "Missing native result $expected after verified input on $label" }
+      if (!$query.Current.HasKeyboardFocus) { throw "Query lost focus before Enter on $label" }
       [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
       $deadline = [DateTime]::UtcNow.AddSeconds(15)
       do {
@@ -226,6 +291,7 @@ function Assert-InstalledColdLaunch([string]$label) {
       }
       $process.Dispose()
     }
+    if ($fixture) { Remove-Item -LiteralPath $fixture.FullName -Recurse -Force }
   }
 }
 
@@ -237,6 +303,8 @@ function Get-OfficialMsi([string]$version) {
   Invoke-WebRequest -Uri "$base/$filename" -OutFile $destination -MaximumRedirection 5
   # Recent releases publish SHA256SUMS instead of individual sidecars.
   $pinned = @{
+    "0.21.0" = "29e9f3403e7172542c9aac8b2c8c2db909df28e9bceda06bb5237324a7a52721"
+    "0.20.2" = "0c4f76889eeff648165a8fa33c0f9997378dbef7d0818a6525816a53410e03e3"
     "0.20.1" = "eed8c238888ee4c9f7916932ef83cc55c70870a39e675103f6e160061f20ce59"
     "0.19.3" = "6fb782916fc962224d6064fb7e51f975b2b2ae2294c9e0d6308271f7470493f5"
     "0.19.5" = "4f625adcd16a7b46243bd99e21289c8e3a9af3393177483d52ab278c2e1ea4e8"
@@ -300,6 +368,13 @@ try {
     $new = (Get-Item -LiteralPath $CandidateMsi -ErrorAction Stop).FullName
     $before = (Get-FileHash -LiteralPath $new -Algorithm SHA256).Hash
     Write-Host "Testing candidate MSI SHA256 $before"
+    Invoke-Msi "i" $new "clean-install"
+    $installed = $true
+    Require-InstalledVersion $NewVersion
+    $cleanSQLite = Get-InstalledSQLite
+    Assert-InstalledColdLaunch "clean-candidate"
+    Invoke-Msi "x" $new "remove-clean-install"
+    if (@(Get-FulcrumInstallation).Count) { throw "Clean install was not removed" }
   } else {
     $new = Get-OfficialMsi $NewVersion
   }
@@ -307,6 +382,7 @@ try {
   Invoke-Msi "i" $old "install-old"
   $installed = $true
   Require-InstalledVersion $OldVersion
+  if ($CandidateMsi) { $oldSQLite = Get-InstalledSQLite }
   Assert-InstalledColdLaunch "old-install"
 
   # Corrupt the MSI database header but keep the previously installed product
@@ -322,6 +398,9 @@ try {
 
   Invoke-Msi "i" $new "upgrade-new"
   Require-InstalledVersion $NewVersion
+  if ($CandidateMsi -and (Get-InstalledSQLite) -ne $cleanSQLite) {
+    throw "Upgraded SQLite payload differs from the clean install"
+  }
   Assert-InstalledColdLaunch "upgraded-install"
   # The previous probe force-stopped its own process in finally.
   if ($CheckEvents) { Assert-InstalledColdLaunch "direct-relaunch" }
@@ -340,6 +419,14 @@ try {
     throw "Candidate MSI changed during verification"
   }
   Write-Host "PASS: older MSI downgrade rejected without damaging the newer installation"
+  if ($CandidateMsi) {
+    Invoke-Msi "x" $new "remove-upgraded"
+    Invoke-Msi "i" $old "restore-baseline"
+    Require-InstalledVersion $OldVersion
+    if ((Get-InstalledSQLite) -ne $oldSQLite) { throw "Rollback did not restore SQLite" }
+    Assert-InstalledColdLaunch "old-install"
+    Write-Host "PASS: restored and launched $OldVersion after uninstalling $NewVersion"
+  }
 } finally {
   if ($installed) {
     $entries = @(Get-FulcrumInstallation)

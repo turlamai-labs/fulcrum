@@ -2,8 +2,13 @@ name: CI
 
 on:
   push:
+    paths-ignore: ["README.md", "README.zh-CN.md", "site/family.css", "site/family.js", "site/site-kit.version"]
     branches: [main]
   pull_request:
+    paths-ignore: ["README.md", "README.zh-CN.md", "site/family.css", "site/family.js", "site/site-kit.version"]
+  schedule:
+    - cron: "6 6 * * *"
+
 
 permissions:
   contents: read
@@ -33,13 +38,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest]
     steps:
       - uses: actions/checkout@v4
       - name: Install Racket (CS)
         uses: Bogdanp/setup-racket@v1.15
         with:
-          version: stable
+          version: ${{ runner.os == 'Windows' && '9.4' || '9.3' }}
           distribution: full
       - name: Exclude the temp dir from Defender (FS churn tests)
         if: runner.os == 'Windows'
@@ -208,6 +213,7 @@ jobs:
           test -f .rivet/stage/res/core.zo
 
   macos-host:
+    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'macos')
     # Authoritative host graph, matching release/acceptance without signing.
     # Source-by-source swift-frontend checks cannot resolve cross-file symbols,
     # the generated client, Rivet packages, or the embedded Racket framework.
@@ -219,7 +225,7 @@ jobs:
       - name: Install Racket (CS)
         uses: Bogdanp/setup-racket@v1.15
         with:
-          version: stable
+          version: '9.3'
           distribution: full
           architecture: arm64
       - name: Install Rivet (catalog)
@@ -287,7 +293,7 @@ jobs:
       - name: Install Racket (CS)
         uses: Bogdanp/setup-racket@v1.15
         with:
-          version: stable
+          version: '9.4'
           distribution: full
           architecture: x64
       - name: Export trusted Mozilla CA roots for Windows Racket
@@ -332,7 +338,7 @@ jobs:
       - name: Install Racket (CS)
         uses: Bogdanp/setup-racket@v1.15
         with:
-          version: stable
+          version: '9.3'
           distribution: full
       - name: Install Rivet (catalog)
         run: |

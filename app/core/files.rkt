@@ -17,6 +17,7 @@
          racket/string
          net/uri-codec
          "file-index.rkt"
+         "windows-volume.rkt"
          "fuzzy.rkt"
          "path-normalize.rkt"
          "proc.rkt"
@@ -119,12 +120,6 @@
   (or (string-contains? line "/")
       (string-contains? line "\\")))
 
-(define (portable-file-name path)
-  ;; Do not use the host OS path convention here: tests, remote output and
-  ;; file: URLs can carry Windows and POSIX paths on either platform.
-  (define pieces (regexp-split #px"[/\\\\]+" path))
-  (if (null? pieces) path (last pieces)))
-
 (define (clean-output-line line)
   ;; PowerShell writes CRLF.  Splitting only on newline otherwise leaves a
   ;; carriage return in the path, producing a result that cannot be opened.
@@ -168,7 +163,7 @@
 
 (define (normalized-path-components path)
   (filter (lambda (part) (not (string=? part "")))
-          (regexp-split #px"[/\\\\]+" (string-downcase path))))
+          (path-parts (string-downcase path))))
 
 (define (file-stem name)
   ;; Treat the final extension as metadata for ranking ("report" should put
@@ -344,7 +339,7 @@
 
 ;; ---- Windows: fixed-volume discovery for the file catalog ----------------
 
-;; One PowerShell call listing the fixed local volumes' drive letters.
+;; Prefer the native drive table. PowerShell is the compatibility path.
 ;; The catalog indexes fixed volumes full-depth (issue #116), so the
 ;; filter matters: DriveType "Fixed" excludes mapped network shares and
 ;; removable/CD media — walking those uninvited could grind through a
@@ -363,8 +358,9 @@
 (define (windows-fixed-volume-roots
          #:os [os (system-type 'os)]
          #:run [runner run-command/cancellable])
-  (case os
-    [(windows)
+  (cond
+    [(and (eq? os 'windows) (eq? runner run-command/cancellable) (fixed-drives)) => values]
+    [(eq? os 'windows)
      (with-handlers ([exn:fail? (lambda (_) '())])
        (define script
          (string-append

@@ -35,7 +35,7 @@
          "emoji.rkt"
          "file-catalog.rkt"
          "file-query.rkt"
-         (only-in "file-index.rkt" file-index-exact-page)
+         (only-in "file-index.rkt" file-index-exact-page start-index-segments! stop-segments!)
          "linux-catalog.rkt"
          "files.rkt"
          "fs-watch.rkt"
@@ -51,10 +51,12 @@
          "websearch.rkt"
          "workflows.rkt")
 
-(provide (struct-out engine)
+(provide current-file-window? file-open-result row-meta
+         (struct-out engine)
          (struct-out result)
          make-engine
          engine-search
+         explicit-find?
          engine-run
          engine-start-file-catalog!
          engine-stop!
@@ -76,7 +78,7 @@
 
 (struct engine
   (apps-index apps-prepared clipboard snippets quicklinks bindings plugins syscmds recents-path recents recents-lock max-results file-index-path file-catalog-roots file-catalog-worker file-catalog-lock file-catalog-nudge file-catalog-live catalog-arm-thread catalog-arm-stop workflows
-   file-search-os file-platform-search file-platform file-last-pass prefs hidden-apps favorites-path favorites)
+   file-search-os file-platform-search file-platform file-last-pass segments prefs hidden-apps favorites-path favorites)
   #:mutable)
 
 ;; Preferences (#241). The engine holds no settings manager — the backend
@@ -112,7 +114,7 @@
 ;; upsert, then the revision nudge repaints the open query. macOS and Linux
 ;; keep the synchronous stage: mdfind/locate answer in milliseconds and
 ;; their hosts do not repaint on a revision nudge.
-(define file-platform-debounce-seconds 0.6)
+(define file-platform-debounce-seconds 0.2)
 
 ;; Retain the last completed pass briefly across revision-triggered repaints.
 ;; Always check the live catalog first so a newly indexed file wins.
@@ -915,19 +917,32 @@
 
 (define (engine-start-file-catalog! engine)
   (when (and (engine-file-index-path engine)
-             (pair? (engine-file-catalog-roots engine)))
+             (engine-pref-boolean engine 'files-in-launcher #t))
     (call-with-semaphore
      (engine-file-catalog-lock engine)
      (lambda ()
        (unless (engine-file-catalog-worker engine)
-         (define monitor (and (eq? (engine-file-search-os engine) 'unix)
+         (define monitor (and (pair? (engine-file-catalog-roots engine))
+                              (eq? (engine-file-search-os engine) 'unix)
                               (make-linux-monitor)))
+         (define first-ready (make-semaphore 0))
+         (define cold? (not (file-exists? (engine-file-index-path engine))))
          (define worker
            (start-file-catalog! (engine-file-index-path engine)
                                 (engine-file-catalog-roots engine)
                                 #:before-list (lambda (dir) (monitor-add! monitor dir))
-                                #:on-progress (engine-file-catalog-nudge engine)))
+                                #:on-first (and cold? (engine-file-catalog-nudge engine))
+                                #:on-progress (lambda ()
+                                                (semaphore-post first-ready)
+                                                ((engine-file-catalog-nudge engine)))))
          (set-engine-file-catalog-worker! engine worker)
+         ;; Filename syntax belongs to the catalog, not to the process
+         ;; running a test or importing the segment.
+         (set-engine-segments!
+          engine
+          (start-index-segments! (engine-file-index-path engine)
+                                 (if cold? (semaphore-peek-evt first-ready) always-evt)
+                                 #:windows? (eq? (engine-file-search-os engine) 'windows)))
          ;; Windows uses its WinUI watcher. Linux arms during the walk,
          ;; and consumes queued events only after the scanner commits.
          (when monitor
@@ -943,10 +958,8 @@
       (file-catalog-status 'idle 0 0
                            (length (engine-file-catalog-roots engine)) #f)))
 
-;; The Windows host runs the filesystem watchers natively (its own threads,
-;; outside the embedded runtime — see the packaged-runtime investigation,
-;; issue #211) and forwards changed directories here over RVT1. Reconciles
-;; the directory into the persistent catalog and nudges open queries.
+;; Windows and macOS forward changed directories over RVT1. Reconcile
+;; the directory into the persistent catalog and nudge open queries.
 ;; Returns "reconciled", "outside" (not under any scanned root), or
 ;; "no-catalog" (the catalog has not been started yet). Errors degrade to
 ;; "error"; the catalog write itself is idempotent.
@@ -961,7 +974,7 @@
              "reconciled"
              "outside")))
      (when (string=? outcome "reconciled")
-       (engine-file-catalog-nudge engine))
+       ((engine-file-catalog-nudge engine)))
      outcome]))
 
 ;; True once the catalog's scan has finished (the watcher keeps it live
@@ -969,7 +982,8 @@
 ;; Only a complete scan may answer from the catalog alone instead
 ;; of spawning the platform search tool per keystroke.
 (define (engine-catalog-ready? engine)
-  (eq? (file-catalog-status-state (engine-file-catalog-status engine)) 'ready))
+  (and (pair? (engine-file-catalog-roots engine))
+       (eq? (file-catalog-status-state (engine-file-catalog-status engine)) 'ready)))
 
 (define (engine-stop! engine)
   ;; Stop the background platform pass first: its custodian owns the
@@ -985,6 +999,9 @@
   ;; disconnecting.
   (define worker (engine-file-catalog-worker engine))
   (when worker (stop-file-catalog! worker))
+  (when (engine-segments engine)
+    (stop-segments! (engine-file-index-path engine) (engine-segments engine))
+    (set-engine-segments! engine #f))
   (define arm (engine-catalog-arm-thread engine))
   (when (and arm (not (thread-dead? arm)))
     ;; Signal first: the arm thread skips arming after a stop, so it
@@ -1111,6 +1128,7 @@
 ;; `find <query>` claims file search. All three platforms have a real
 ;; provider (files.rkt); the honest row below appears only when the
 ;; platform's search tool is missing entirely, naming what would restore it.
+(define current-file-window? (make-parameter #f))
 (define (files-provider engine)
   ;; The settings page can switch this surface off; an off provider
   ;; answers nothing instead of building rows that are dropped.
@@ -1124,7 +1142,7 @@
       [(member lowered file-index-status-queries)
        (list (file-index-status-row engine))]
       [(not (string-prefix? lowered find-file-prefix)) '()]
-      [(and (eq? (engine-file-search-os engine) 'windows)
+      [(and (not (current-file-window?)) (eq? (engine-file-search-os engine) 'windows)
             (regexp-match #px"^page:([1-9][0-9]{0,8}) +(.+)$"
                           (string-trim (substring query (string-length find-file-prefix)))))
        => (lambda (m)
@@ -1175,7 +1193,7 @@
                   (define hits (file-search-result-hits search))
                   (cond
                     [(null? hits) (list (file-search-empty-row engine))]
-                    [(and background? (>= (length hits) (engine-max-results engine))
+                    [(and (not (current-file-window?)) background? (>= (length hits) (engine-max-results engine))
                           (andmap (lambda (hit) (string-ci=? text (car hit))) hits)
                           (windows-exact-results engine text 1)) => values]
                     [(eq? pass 'pending)
@@ -1574,6 +1592,7 @@
           file-platform-search
           (box #f)
           (box #f)
+          #f
           pref-thunk
           hidden-apps-thunk (favorites-path) (load-favorites)))
 
@@ -1888,10 +1907,17 @@
    ((workflow-provider engine) query)
    ((emoji-provider engine) query)))
 
+(define (explicit-find? query)
+  (string-prefix? (string-downcase (string-trim query)) find-file-prefix))
+
 (define/contract (engine-search engine query)
   (-> engine? string? (listof (listof string?)))
   (define q (string-trim (or query "")))
-  (define candidates (all-provider-results engine q))
+  ;; Do not dispatch explicit filenames to plugins, web or fuzzy app search.
+  (define candidates
+    (if (explicit-find? q)
+        ((files-provider engine) q)
+        (all-provider-results engine q)))
   (define pins (engine-favorites engine))
   (define scored
     (for/list ([r (in-list candidates)]
@@ -1903,30 +1929,16 @@
                    0.25 0))
             r)))
   (define sorted (sort scored > #:key car))
-  ;; An explicit `find <text>` query names the file surface outright.
-  ;; Fuzzy app rows score 100+ and bury every file hit (fixed priority
-  ;; 85) below the fold, so the surface's rows lead and the remaining
-  ;; providers follow in score order — the same principle the backend
-  ;; applies to its own surface words ("settings", "update").
-  (define ordered
-    (if (and (> (string-length q) (string-length find-file-prefix))
-             (string-prefix? (string-downcase q) find-file-prefix))
-        (append (filter (lambda (pr) (string=? (result-kind (cdr pr)) "File"))
-                        sorted)
-                (filter (lambda (pr)
-                          (not (string=? (result-kind (cdr pr)) "File")))
-                        sorted))
-        sorted))
   (define ranked
     (if (or (non-empty-string? q) (null? pins))
-        ordered
+        sorted
         (append
          (for/list ([key (in-list pins)])
            (cons 0 (or (favorite-target engine key)
                        (result "favorite.missing" "Unavailable favorite"
                                "Reinstall or enable the target, or unpin it in Actions"
                                "Favorite" key "star" "" "Unavailable" "" 0))))
-         (for/list ([pr (in-list ordered)]
+         (for/list ([pr (in-list sorted)]
                     #:unless (member (favorite-key engine (result-id (cdr pr)) (result-arg (cdr pr))) pins))
            pr))))
   (define top

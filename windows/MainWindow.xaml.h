@@ -2,6 +2,7 @@
 
 #include "pch.h"
 #include "LauncherPolicy.h"
+#include "../shared/FileWindow.hpp"
 #include "MainWindow.g.h"
 #include "GeneratedBackend.hpp"
 #include "FsWatchHost.h"
@@ -133,7 +134,13 @@ struct MainWindow : MainWindowT<MainWindow> {
  private:
   void OnClipboardUpdate();
   winrt::fire_and_forget InitializeBackendAsync();
-  winrt::fire_and_forget SearchAsync(std::wstring const& query);
+  winrt::fire_and_forget SearchAsync(std::wstring query, bool more = false);
+  void UpdateFilePosition();
+  fulcrum::files::Navigation files_;
+  std::wstring file_hint_;
+  bool file_scroll_hooked_{};
+  fulcrum::files::Clock::time_point file_scroll_after_{};
+  std::vector<winrt::Microsoft::UI::Xaml::Controls::TextBlock> file_titles_, file_paths_;
   void RunSelected();
   void RunCommand(rivet_app::ResultRow row, std::string query);
   void RefreshCommandHotkeys();
@@ -155,6 +162,8 @@ struct MainWindow : MainWindowT<MainWindow> {
   void HideLauncher();
   void ApplyLanguage();
   void MoveSelection(int delta);
+  winrt::fire_and_forget PrefetchFiles(int target);
+  std::string prefetch_token_;
   void ApplyResults(std::vector<rivet_app::ResultRow> rows,
                     bool actions = false);
   // Fires 400ms after the last revision push: re-runs the visible query.

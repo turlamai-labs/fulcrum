@@ -29,9 +29,9 @@
     {id:'tokens', name:'figma-tokens.json', path:'~/Documents/Fulcrum/design/figma-tokens.json', version:'Design token reference', content:'Fixture: semantic color tokens for focus and selection.'}
   ];
   // Stress the existing scrolling list only for the duplicate-name demo.
-  const duplicateQuery = /^find (?:page:[12] )?main[.]c$/i;
+  const duplicateQuery = /^find main[.]c$/i;
   if (duplicateQuery.test(search.params.get('q') || '')) {
-    for (let i = 1; i <= 65; i++) {
+    for (let i = 1; i <= 385; i++) {
       files.push({ id:'copy-'+i, name:'main.c', path:'~/Documents/Project-'+i+'/main.c',
         version:'Source file', content:'Project '+i+' source fixture.' });
     }
@@ -86,16 +86,6 @@
       template.before(row);
     }
   }
-  if (results.has('copy-65')) {
-    for (const page of [2,1]) {
-      const row = template.cloneNode(true);
-      row.removeAttribute('data-file-template');
-      row.dataset.targetPage = page;
-      row.querySelector('.ttl').textContent = page===2?'Next matches':'Previous matches';
-      row.querySelector('.sub').textContent = page===2?'find page:2 main.c':'find main.c';
-      template.before(row);
-    }
-  }
   template.remove();
   const previous = search.params.get('q');
   if (previous !== null) query.textContent = previous;
@@ -110,10 +100,6 @@
     return '';
   }
   function matches(row, input) {
-    const second = input === 'find page:2 main.c';
-    if (row.dataset.targetPage) return duplicateQuery.test(input) && row.dataset.targetPage === (second?'1':'2');
-    if (row.dataset.fileId?.startsWith('copy-') && duplicateQuery.test(input))
-      return (row.dataset.fileId === 'copy-65') === second;
     const file = results.get(row.dataset.fileId);
     if (!file) return !/^find(?:\s|$)/i.test(input) && ['.ttl','.sub','.badge']
       .some(field=>P.text(row.querySelector(field)).toLowerCase().includes(input));
@@ -164,12 +150,6 @@
   });
   function open(row, detailOnly = false) {
     if (!row || row.hidden) return false;
-    if (row.dataset.targetPage) {
-      query.textContent = row.querySelector('.sub').textContent;
-      query.dispatchEvent(new Event('input'));
-      query.focus();
-      return true;
-    }
     lastRow = row;
     const file = results.get(row.dataset.fileId);
     if (!file) {

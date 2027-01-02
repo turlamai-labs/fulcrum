@@ -6,6 +6,34 @@ independently per platform packaging run.
 
 ## [Unreleased]
 
+## [0.21.1] - 2026-12-30
+
+### English
+
+- Browse indexed filename, partial-name, filter and pinyin matches beyond the first 256 results on Windows, macOS and Linux. Page Up, Page Down, Home and End keep your search text intact.
+- Windows keeps nearby matches and both ends of the list ready for navigation. Index updates no longer replace the visible list with an incomplete first batch.
+- Background index writers yield while waiting for a lock. On macOS, index notifications no longer interrupt a new query.
+
+### 简体中文
+
+- Windows、macOS 和 Linux 支持连续浏览第 256 条之后的已索引结果，覆盖同名文件、部分文件名、筛选和拼音查询。按 Page Up、Page Down、Home、End 翻页或跳转时保留搜索原文。
+- Windows 预先缓存附近和首尾的结果，减少跨页等待。索引刷新期间保留正在浏览的列表。
+- 后台索引等待写锁时让出执行线程。macOS 收到索引更新时会保留正在处理的新查询。
+
+## [0.21.0] - 2026-12-29
+
+### English
+
+- File search now uses Fulcrum's resident V3 index on Windows, macOS and Linux. Try `find main.c` right after launch. On Windows, results can appear while the first scan is still running.
+- On macOS and Linux, keep a search open to see new, renamed and deleted files in watched folders without retyping your query.
+- Results depend on accessible folders and indexing progress. Windows still shows exact filename matches in batches of up to 64. Partial matches are limited.
+
+### 简体中文
+
+- Windows、macOS 和 Linux 的文件搜索统一接入 Fulcrum 自研 V3 常驻索引。启动后即可输入 `find main.c`，Windows 首次扫描期间会陆续显示已找到的文件。
+- macOS 和 Linux 会跟踪受监视目录中的新建、改名和删除，保持搜索框打开即可看到变化，无需重新输入。
+- 搜索范围受目录访问权限和索引进度影响。Windows 同名文件仍按每批最多 64 条显示，部分文件名匹配仍有结果上限。
+
 ## [0.20.2] - 2026-12-27
 
 - Windows now shows file search progress while it indexes folders or checks other locations. A full first screen skips an unnecessary substring scan.
