@@ -146,6 +146,8 @@ struct MainWindow : MainWindowT<MainWindow> {
   std::map<std::string, std::vector<std::pair<std::size_t, std::size_t>>> highlights_;
   void BindFile(std::size_t index);
   void SelectFile(int index);
+  void CommitFileScroll();
+  bool file_scroll_pending_{};
   void FlushFileRepeat();
   int pending_file_steps_{};
   bool repeat_scheduled_{};

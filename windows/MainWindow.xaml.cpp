@@ -2409,11 +2409,12 @@ winrt::fire_and_forget MainWindow::SearchAsync(std::wstring query, bool more) {
               window->revision_timer_.Interval(std::chrono::milliseconds{nav.page.busy || nav.wanted != -2 ? 100 : 350});
               window->revision_timer_.Start();
             }
-            nav.page.report(started, more ? "load" : "search");
+            auto const committed = fulcrum::files::Clock::now();
+            nav.page.report(started, more ? "load" : "search", committed);
             if (more && is_acceptance_run() && window->input_at_ != fulcrum::files::Clock::time_point{}) {
               window->TraceFrame(window->input_at_);
-              nav.page.report(bound, "select");
-              if (page.cached) nav.page.report(converted, "bindSelect");
+              nav.page.report(bound, "selection", committed);
+              if (page.cached) nav.page.report(converted, "bind", bound);
             }
           }
           nav.loading = false;
@@ -2805,20 +2806,42 @@ void MainWindow::SelectFile(int index) {
   auto list = ResultsList();
   BindFile(static_cast<std::size_t>(index));
   if (list.SelectedIndex() != index) list.SelectedIndex(index);
+  // ChangeView can force a layout pass while a key event is still on
+  // the stack. Bind the selected item immediately but let XAML settle
+  // all pending selections before realizing the next viewport.
+  if (file_scroll_pending_) return;
+  file_scroll_pending_ = true;
+  using Target = winrt::Microsoft::UI::Xaml::Media::CompositionTarget;
+  auto token = std::make_shared<winrt::event_token>();
+  *token = Target::Rendering([weak = get_weak(), token](auto const&, auto const&) {
+    Target::Rendering(*token);
+    if (auto self = weak.get()) {
+      self->file_scroll_pending_ = false;
+      self->CommitFileScroll();
+    }
+  });
+}
+
+void MainWindow::CommitFileScroll() {
+  if (!files_.active() || actions_mode_ || rows_.empty() || quitting_) return;
+  auto const started = fulcrum::files::Clock::now();
+  auto list = ResultsList();
+  int const index = list.SelectedIndex();
+  if (index < 0 || index >= static_cast<int>(rows_.size())) return;
   auto view = file_view_;
+  file_scroll_after_ = started + std::chrono::milliseconds{80};
   if (!view || view.ExtentHeight() <= 0 || view.ViewportHeight() <= 0) {
     list.ScrollIntoView(list.SelectedItem());
-    return;
+  } else {
+    auto const height = view.ViewportHeight();
+    auto const step = view.ExtentHeight() / rows_.size();
+    auto const top = view.VerticalOffset();
+    auto dest = top;
+    if (index * step < top) dest = index * step;
+    else if ((index + 1) * step > top + height) dest = (index + 1) * step - height;
+    if (dest != top) view.ChangeView(nullptr, dest, nullptr, true);
   }
-  // Single-line file cells share one height. Only scroll if outside the
-  // viewport and avoid ScrollIntoView's synchronous realization pass.
-  auto const height = view.ViewportHeight();
-  auto const step = view.ExtentHeight() / rows_.size();
-  auto const top = view.VerticalOffset();
-  auto dest = top;
-  if (index * step < top) dest = index * step;
-  else if ((index + 1) * step > top + height) dest = (index + 1) * step - height;
-  if (dest != top) view.ChangeView(nullptr, dest, nullptr, true);
+  if (is_acceptance_run()) files_.page.report(started, "viewport");
 }
 
 void MainWindow::MoveSelection(int delta) {
