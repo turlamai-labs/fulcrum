@@ -1,0 +1,39 @@
+name: Apply native launcher changes on owning platforms
+on:
+  push:
+    branches: [wip/352-native]
+permissions:
+  contents: read
+jobs:
+  binding:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - shell: bash
+        run: |
+          set -eu
+          case "$RUNNER_OS" in
+            Windows) dir=windows; code=win ;;
+            Linux) dir=linux; code=lin ;;
+            *) exit 1 ;;
+          esac
+          cp -r native-352 "$RUNNER_TEMP/edit"
+          git switch -c native HEAD^1
+          python -X utf8 "$RUNNER_TEMP/edit/$code.py"
+          cp "$RUNNER_TEMP/edit/$code.hpp" "$dir/GeneratedBackend.hpp"
+          git add -- "$dir"
+          git diff --cached --check
+          git -c user.name=github-actions -c user.email=41898282+github-actions[bot]@users.noreply.github.com commit -m "Keep the complete logical page behind a bounded GTK viewport (#352)"
+          git bundle create "$RUNNER_TEMP/native.bundle" HEAD ^HEAD^
+      - uses: actions/upload-artifact@v4
+        with:
+          name: binding-${{ runner.os }}
+          path: ${{ runner.temp }}/native.bundle
+          retention-days: 1
