@@ -2288,15 +2288,22 @@ winrt::fire_and_forget MainWindow::SearchAsync(std::wstring query, bool more) {
   files_.loading = true;
 
   try {
-    co_await winrt::resume_background();
+    auto const requested = fulcrum::files::Clock::now();
     fulcrum::files::Page page;
-    auto const raw_rows = page.fetch(*api, utf8_query, token, target);
+    fulcrum::files::Rows raw_rows;
+    if (more) page = files_.page;
+    bool const local = more && page.reuse(token, target, raw_rows);
+    if (!local) {
+      page = {};
+      co_await winrt::resume_background();
+      raw_rows = page.fetch<true>(*api, utf8_query, token, target);
+    }
     std::vector<rivet_app::ResultRow> rows;
     rows.reserve(raw_rows.size());
     for (auto const& cells : raw_rows) {
       rows.push_back(rivet_app::ResultRow::from(cells));
     }
-    dispatcher.TryEnqueue([weak, rows = std::move(rows), generation, page, more]() mutable {
+    auto deliver = [weak, rows = std::move(rows), generation, page, more, requested]() mutable {
       if (auto window = weak.get()) {
         // This answer is no longer in flight even when a newer query
         // superseded it; only the matching generation clears the marker.
@@ -2318,7 +2325,11 @@ winrt::fire_and_forget MainWindow::SearchAsync(std::wstring query, bool more) {
             window->revision_timer_.Start();
             return;
           }
-          auto started = fulcrum::files::Clock::now();
+          // Include thread-pool and UI-dispatch delay for remote calls.
+          // Cached navigation measures the complete local conversion and bind.
+          auto started = page.cached ? requested : fulcrum::files::Clock::now();
+          if (!page.cached)
+            page.rpc_us = (std::max)(0LL, fulcrum::files::micros(requested) - page.backend_us);
           if (more && nav.wanted == -2)
             nav.wanted = nav.position(window->ResultsList().SelectedIndex());
           nav.page = page;
@@ -2347,7 +2358,13 @@ winrt::fire_and_forget MainWindow::SearchAsync(std::wstring query, bool more) {
               window->ResultsList().ScrollIntoView(window->ResultsList().SelectedItem());
             }
             window->UpdateFilePosition();
-            if (nav.page.busy || nav.wanted != -2 || (!nav.pinned && nav.dirty)) {
+            if (!nav.page.busy && nav.wanted != -2) {
+              // Key repeat overtook a remote answer. Resolve it immediately
+              // instead of waiting for the catalog progress timer.
+              window->SearchAsync(std::wstring(window->QueryBox().Text()), true);
+              return;
+            }
+            if (nav.page.busy || (!nav.pinned && nav.dirty)) {
               window->revision_timer_.Interval(std::chrono::milliseconds{nav.page.busy || nav.wanted != -2 ? 100 : 350});
               window->revision_timer_.Start();
             }
@@ -2361,7 +2378,9 @@ winrt::fire_and_forget MainWindow::SearchAsync(std::wstring query, bool more) {
           }
         }
       }
-    });
+    };
+    if (local) deliver();
+    else dispatcher.TryEnqueue(std::move(deliver));
   } catch (std::exception const& e) {
     auto message = std::string(e.what());
     dispatcher.TryEnqueue([weak, message = std::move(message), generation] {
@@ -2633,6 +2652,30 @@ void MainWindow::UpdateFilePosition() {
   if (!label.empty()) HintBar().Text(to_wide(label) + L"   " + file_hint_);
 }
 
+// Speculation never takes the interactive loading slot. A late batch
+// cannot paint, move selection, or enter a different query's cache.
+winrt::fire_and_forget MainWindow::PrefetchFiles(int target) {
+  auto api = api_;
+  auto const weak = get_weak();
+  auto const dispatcher = DispatcherQueue();
+  auto const query = to_utf8(std::wstring(QueryBox().Text()));
+  auto const token = files_.page.token;
+  prefetch_token_ = token;
+  co_await winrt::resume_background();
+  fulcrum::files::Page next;
+  try {
+    next.fetch<true>(*api, query, token, target);
+  } catch (std::exception const&) {
+    // A normal window request can still satisfy the next key press.
+  }
+  dispatcher.TryEnqueue([weak, next = std::move(next), token] {
+    auto window = weak.get();
+    if (!window || window->prefetch_token_ != token) return;
+    window->prefetch_token_.clear();
+    window->files_.page.accept_neighbor(next);
+  });
+}
+
 void MainWindow::MoveSelection(int delta) {
   auto const count = static_cast<int>(rows_.size());
   if (count == 0) {
@@ -2657,6 +2700,10 @@ void MainWindow::MoveSelection(int delta) {
     }
     if (!files_.loading && (next < 0 || files_.near_edge(next, count))) {
       SearchAsync(std::wstring(QueryBox().Text()), true);
+    }
+    if (!files_.loading && api_ && prefetch_token_ != files_.page.token) {
+      int const target = files_.page.lookahead(ResultsList().SelectedIndex(), delta);
+      if (target >= 0) PrefetchFiles(target);
     }
     return;
   }
