@@ -89,6 +89,14 @@ function Assert-InstalledColdLaunch([string]$label) {
       $sample = Join-Path $fixture.FullName "main.c"
       Set-Content -LiteralPath $sample -Value 'int first;' -Encoding ascii
     }
+    # The historical MSI pair is always behind the public channel.
+    # Isolate its input/clipboard journey from the asynchronous offer
+    # window. The signed-feed test and candidate installs use defaults.
+    if ($CheckEvents -and !$CandidateMsi -and $label -eq "old-install") {
+      $preferences = Join-Path $dataDir "settings.json"
+      if (Test-Path -LiteralPath $preferences) { throw "Expected an empty legacy test profile" }
+      Set-Content -LiteralPath $preferences -Encoding ascii -Value '{"update-auto-check":false}'
+    }
     $stdout = Join-Path $root ("startup-" + $label + ".stdout.log")
     $stderr = Join-Path $root ("startup-" + $label + ".stderr.log")
     # Prime the clipboard before startup so the test does not publish
@@ -230,10 +238,20 @@ function Assert-InstalledColdLaunch([string]$label) {
       # Keep the original process. Each edit must reach this launcher's
       # query box before sending the next key, without a second attempt.
       $valuePattern = $query.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
-      [System.Windows.Forms.SendKeys]::SendWait('^a')
+      if ($valuePattern.Current.Value) { [System.Windows.Forms.SendKeys]::SendWait('^a') }
       $typed = ""
       foreach ($character in $expression.ToCharArray()) {
-        if (!$query.Current.HasKeyboardFocus) { throw "Query lost focus during input on $label" }
+        # A legacy WinUI host can briefly move focus while painting results.
+        # Wait for the same process and control; never replay a dropped key.
+        $deadline = [DateTime]::UtcNow.AddSeconds(5)
+        do {
+          $focused = [System.Windows.Automation.AutomationElement]::FocusedElement
+          if ($focused -and $focused.Current.ProcessId -eq $process.Id -and $query.Current.HasKeyboardFocus) { break }
+          Start-Sleep -Milliseconds 50
+        } while ([DateTime]::UtcNow -lt $deadline)
+        if (!$focused -or $focused.Current.ProcessId -ne $process.Id -or !$query.Current.HasKeyboardFocus) {
+          throw "Query lost focus before edit $($typed.Length + 1) on $label"
+        }
         $typed += $character
         [System.Windows.Forms.SendKeys]::SendWait([string]$character)
         $editDeadline = [DateTime]::UtcNow.AddSeconds(5)
@@ -303,6 +321,7 @@ function Get-OfficialMsi([string]$version) {
   Invoke-WebRequest -Uri "$base/$filename" -OutFile $destination -MaximumRedirection 5
   # Recent releases publish SHA256SUMS instead of individual sidecars.
   $pinned = @{
+    "0.21.1" = "f0a378190b5054fd924fe0130933ae1bc5d5716694b6442d3956e02c074f70eb"
     "0.21.0" = "29e9f3403e7172542c9aac8b2c8c2db909df28e9bceda06bb5237324a7a52721"
     "0.20.2" = "0c4f76889eeff648165a8fa33c0f9997378dbef7d0818a6525816a53410e03e3"
     "0.20.1" = "eed8c238888ee4c9f7916932ef83cc55c70870a39e675103f6e160061f20ce59"

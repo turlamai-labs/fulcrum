@@ -530,13 +530,10 @@ struct LauncherView: View {
                         .padding(.vertical, 8)
                     }
                     .scrollIndicators(.hidden)
-                    .onChange(of: model.fileBase) { _, _ in
+                    .onChange(of: [String(model.fileBase), model.selection ?? ""]) { _, _ in
                         if let id = model.selection { proxy.scrollTo(id, anchor: .center) }
                     }
-                    .onChange(of: model.selection) { _, newValue in
-                        if let newValue {
-                            proxy.scrollTo(newValue, anchor: .center)
-                        }
+                    .onChange(of: model.selection) { _, _ in
                         if !resultsFocused {
                             queryFocused = true
                         }
@@ -566,6 +563,9 @@ struct LauncherView: View {
                     .textSelection(.enabled)
                 Spacer()
                 Text(model.browsingFiles ? model.filePosition : model.status)
+                    .onReceive(NotificationCenter.default.publisher(for: NSWindow.didUpdateNotification)) { note in
+                        if (note.object as? NSWindow)?.isKeyWindow == true { model.recordFileFrame() }
+                    }
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(.tertiary)
                     .multilineTextAlignment(.trailing)
@@ -990,6 +990,50 @@ final class LauncherModel: ObservableObject {
 
     // A cursor represents one ordered snapshot. Keep the input editable and
     // the displayed path stable when an overlapping window arrives.
+    private struct FileBatch {
+        let cursor: String
+        let total: Int
+        let cells: [[String]]
+        let ranges: [(Range<Int>, Int)]
+
+        init?(_ wire: [[String]]) {
+            guard let header = wire.first, header.count >= 8, header[0] == "file.window",
+                  header.count.isMultiple(of: 2),
+                  let count = Int(header[3]), count > 0 else { return nil }
+            var segments: [(Range<Int>, Int)] = []
+            var offset = 1, end = 0
+            for i in stride(from: 6, to: header.count, by: 2) {
+                guard let lo = Int(header[i]), let hi = Int(header[i+1]),
+                      lo >= end, hi > lo, hi <= count, hi - lo <= 513 - offset else { return nil }
+                segments.append((lo..<hi, offset))
+                offset += hi - lo
+                end = hi
+            }
+            guard offset == wire.count else { return nil }
+            cursor = header[1]
+            total = count
+            cells = wire
+            ranges = segments
+        }
+
+        func covers(_ base: Int) -> Bool {
+            ranges.contains { $0.0.lowerBound <= base && $0.0.upperBound - base >= min(64, total) }
+        }
+
+        func window(_ base: Int) -> [ResultRow]? {
+            let size = min(64, total)
+            guard let (range, offset) = ranges.first(where: {
+                $0.0.lowerBound <= base && $0.0.upperBound - base >= size
+            }) else { return nil }
+            let start = offset + (base - range.lowerBound)
+            return cells[start..<(start + size)].compactMap(ResultRow.from)
+        }
+    }
+    private var fileBatch: FileBatch?
+    private var neighborBatch: FileBatch?
+    private var prefetchTask: Task<Void, Never>?
+    private var inputAt: Double?
+    private var frameAt: Double?
     private var fileCursor = ""
     private var stagedCursor = ""
     private var refreshTask: Task<Void, Never>?
@@ -1010,17 +1054,24 @@ final class LauncherModel: ObservableObject {
         text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().hasPrefix("find ")
     }
 
-    private func measure(_ kind: String, _ start: Double, backend: Int = 0, rpc: Int = 0) {
+    private func measure(_ kind: String, _ start: Double, backend: Int = 0, rpc: Int = 0, source: String = "local") {
         let elapsed = Int((ProcessInfo.processInfo.systemUptime - start) * 1_000_000)
         guard ProcessInfo.processInfo.environment["FULCRUM_V3_EVIDENCE"] == "1",
               let path = ProcessInfo.processInfo.environment["FULCRUM_DATA_DIR"] else { return }
+        if kind == "load" { frameAt = inputAt ?? start }
         let url = URL(fileURLWithPath: path).appendingPathComponent("navigation.tsv")
-        let line = Data("\(kind)\t\(fileBase)\t\(backend)\t\(rpc)\t\(elapsed)\n".utf8)
+        let line = Data("\(kind)\t\(fileBase)\t\(backend)\t\(rpc)\t\(elapsed)\t\(source)\t\(fileCount)\n".utf8)
         if let handle = try? FileHandle(forWritingTo: url) {
             defer { try? handle.close() }
-            try? handle.seekToEnd()
+            _ = try? handle.seekToEnd()
             try? handle.write(contentsOf: line)
         } else { try? line.write(to: url) }
+    }
+
+    func recordFileFrame() {
+        guard let start = frameAt else { return }
+        frameAt = nil
+        measure("frame", start)
     }
 
     func scrollFiles(_ event: NSEvent) {
@@ -1069,6 +1120,7 @@ final class LauncherModel: ObservableObject {
             stagedCursor = ""
             fileDirty = true
         }
+        inputAt = started
         let local = resolveTarget()
         if local { measure("move", started) }
         let index = fileIndex
@@ -1076,11 +1128,54 @@ final class LauncherModel: ObservableObject {
                 (index >= rows.count - 12 && fileBase + rows.count < fileCount)) {
             loadFiles(query)
         }
+        prefetchFiles()
+    }
+
+    private func prefetchFiles() {
+        guard prefetchTask == nil, let api, let batch = fileBatch,
+              let span = batch.ranges.first(where: { $0.0.contains(fileBase) })?.0 else { return }
+        let position = fileBase + fileIndex
+        let boundary: Int
+        if span.upperBound < fileCount && span.upperBound - position <= 160 {
+            boundary = span.upperBound
+        } else if span.lowerBound > 0 && position - span.lowerBound <= 160 {
+            boundary = span.lowerBound
+        } else { return }
+        if neighborBatch?.covers(max(0, boundary - 32)) == true { return }
+        let text = query
+        prefetchTask = Task { [weak self] in
+            let wire = try? await api.generated.file_window_batch(query: text, token: batch.cursor,
+                                                                 target: Int64(boundary))
+            guard !Task.isCancelled, let self else { return }
+            self.prefetchTask = nil
+            if let wire, let next = FileBatch(wire), wire[0][4] == "done", self.fileCursor == next.cursor,
+               self.fileCount == next.total { self.neighborBatch = next }
+        }
     }
 
     private func loadFiles(_ text: String, fresh: Bool = false, delay: UInt64 = 0,
                            restore: String? = nil) {
         guard let api, ready else { return }
+        let requested = ProcessInfo.processInfo.systemUptime
+        if !fresh && !fileBusy && restore == nil && delay == 0 {
+            let target = fileTarget ?? (fileBase + fileIndex)
+            let base = max(0, min(fileCount - 64, (target < 0 ? fileCount : target) - 32))
+            for (slot, candidate) in [fileBatch, neighborBatch].enumerated() {
+                guard let batch = candidate else { continue }
+                guard batch.cursor == fileCursor, batch.total == fileCount,
+                      let answer = batch.window(base) else { continue }
+                if fileTarget == nil { fileTarget = target }
+                if slot == 1 {
+                    neighborBatch = fileBatch
+                    fileBatch = batch
+                }
+                fileBase = base
+                rows = answer
+                resolveTarget()
+                measure("load", requested, source: "cache")
+                return
+            }
+        }
         searchGeneration += 1
         let generation = searchGeneration
         searchTask?.cancel()
@@ -1092,8 +1187,8 @@ final class LauncherModel: ObservableObject {
                 let cursor = fresh ? self.stagedCursor : self.fileCursor
                 let target = self.fileTarget ?? (self.fileBase + self.fileIndex)
                 let started = ProcessInfo.processInfo.systemUptime
-                let wire = try await api.generated.file_window(query: text, token: cursor,
-                                                               target: Int64(target))
+                let wire = try await api.generated.file_window_batch(query: text, token: cursor,
+                                                                     target: Int64(target))
                 guard !Task.isCancelled, generation == self.searchGeneration,
                       self.query == text, !self.showingActions else { return }
                 self.fileLoading = false
@@ -1103,7 +1198,7 @@ final class LauncherModel: ObservableObject {
                     return
                 }
                 let paint = ProcessInfo.processInfo.systemUptime
-                guard let h = wire.first, h.count == 6, h[0] == "file.window",
+                guard let h = wire.first, h.count >= 6, h[0] == "file.window",
                       let base = Int(h[2]), let count = Int(h[3]) else { return }
                 if fresh {
                     if h[4] == "busy" && count < self.fileCount {
@@ -1117,20 +1212,31 @@ final class LauncherModel: ObservableObject {
                 if !fresh && restore == nil && self.fileTarget == nil && self.fileCount > 0 {
                     self.fileTarget = self.fileBase + self.fileIndex
                 }
+                if self.fileCursor != h[1] || self.fileCount != count { self.neighborBatch = nil }
+                let received = FileBatch(wire)
+                self.fileBatch = h[4] == "done" ? received : nil
                 self.fileCursor = h[1]
                 self.fileBase = base
                 self.fileCount = count
                 self.fileBusy = h[4] == "busy"
                 self.fileTotal = h[3] + (self.fileBusy ? "+" : h[4] == "error" ? " !" : "")
-                let answer = wire.dropFirst().compactMap { ResultRow.from($0) }
+                // Busy snapshots also carry disjoint ranges but may not be reused.
+                var answer: [ResultRow]
+                if count > 0 {
+                    guard let visible = received?.window(base) else { return }
+                    answer = visible
+                } else {
+                    answer = wire.dropFirst().compactMap(ResultRow.from)
+                }
                 if self.rows != answer { self.rows = answer }
                 if !self.resolveTarget() {
                     self.selection = answer.first(where: { $0.rowId == kept })?.rowId ?? answer.first?.rowId
                 }
                 if !self.fileBusy && count == 0 { self.fileTarget = nil }
                 let backend = Int(h[5]) ?? 0
-                self.measure("load", paint, backend: backend,
-                             rpc: max(0, Int((paint - started) * 1_000_000) - backend))
+                let from = delay == 0 ? requested : started
+                self.measure(fresh || delay > 0 ? "search" : "load", paint, backend: backend,
+                             rpc: max(0, Int((paint - from) * 1_000_000) - backend), source: "remote")
                 if self.fileBusy || self.fileTarget != nil {
                     self.loadFiles(text, delay: self.fileTarget == nil ? 120_000_000 : 15_000_000)
                 }
@@ -1364,6 +1470,12 @@ final class LauncherModel: ObservableObject {
         stagedCursor = ""
         fileBusy = false
         fileCursor = ""
+        fileBatch = nil
+        neighborBatch = nil
+        prefetchTask?.cancel()
+        prefetchTask = nil
+        inputAt = nil
+        frameAt = nil
         fileCount = 0
         fileTotal = ""
         fileBase = 0

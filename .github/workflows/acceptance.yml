@@ -1,6 +1,8 @@
 name: Product Acceptance
 
 on:
+  schedule:
+    - cron: "0 6 * * *"
   push:
     paths-ignore: ["README.md", "README.zh-CN.md", "site/family.css", "site/family.js", "site/site-kit.version"]
     branches: [main]
@@ -12,6 +14,7 @@ permissions:
   contents: read
 
 env:
+  FULCRUM_NAV_BUDGET: "1"
   # Unified immutable upstream revision containing AppImage handoff,
   # branded-DMG signature preservation, and macOS update rollback safety.
   RIVET_PIN: 0db8b76396f70dde6d0a9c7935a0bd91d8c066f3
@@ -91,11 +94,14 @@ jobs:
   macos:
     name: macOS packaged SwiftUI acceptance (${{ matrix.arch }})
     runs-on: ${{ matrix.runner }}
+    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'macos')
     timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
         include:
+          - runner: macos-15
+            arch: arm64
     steps:
       - uses: actions/checkout@v4
       - uses: Bogdanp/setup-racket@v1.15

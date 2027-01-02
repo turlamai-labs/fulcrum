@@ -14,6 +14,7 @@
 #include <utility>
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <vector>
 
 // Both native lists display one overlapping window. The backend owns file
@@ -102,13 +103,20 @@ struct Page {
   }
   bool cached{};
 
-  bool reuse(std::string const& cursor, int position, Rows& out) {
+  // The Page holds the immutable batch alive until conversion completes.
+  // Do not copy all wire strings into a temporary Rows on a cache hit.
+  Rows::const_iterator cached_begin() const {
+    auto span = batch->covering(base, (std::min)(64, count));
+    return batch->rows.cbegin() + span->offset + (base - span->begin);
+  }
+
+  bool select_cached(std::string const& cursor, int position) {
     if (!batch || busy || failed || token.empty() || token != cursor) return false;
     int center = position < 0 ? count : position;
     int next = (std::max)(0, (std::min)(count-64, center-32));
     int size = (std::min)(64, count);
-    if (!batch->read(next, size, out)) {
-      if (!neighbor || !neighbor->read(next, size, out)) return false;
+    if (!batch->covering(next, size)) {
+      if (!neighbor || !neighbor->covering(next, size)) return false;
       batch.swap(neighbor);
     }
     base = next;
@@ -117,9 +125,17 @@ struct Page {
     return true;
   }
 
-  void report(Clock::time_point start, char const* event = "load") const {
+  bool reuse(std::string const& cursor, int position, Rows& out) {
+    if (!select_cached(cursor, position)) return false;
+    auto first = cached_begin();
+    out.assign(first, first + (std::min)(64, count));
+    return true;
+  }
+
+  void report(Clock::time_point start, char const* event = "load",
+              Clock::time_point stop = Clock::now()) const {
     // Only the isolated accessibility run writes numeric latency samples.
-    auto render = micros(start);
+    auto render = std::chrono::duration_cast<std::chrono::microseconds>(stop - start).count();
 #ifdef _WIN32
     wchar_t enabled[4]{};
     if (::GetEnvironmentVariableW(L"FULCRUM_V3_EVIDENCE", enabled, 4) != 1 || enabled[0] != L'1') return;
@@ -134,10 +150,10 @@ struct Page {
     if (!dir || !*dir) return;
 #endif
     std::ofstream out(std::filesystem::path(dir) / "navigation.tsv", std::ios::app);
-    bool load = event[0] == 'l';
+    bool load = std::string_view(event) == "load" || std::string_view(event) == "search";
     out << event << '\t' << base << '\t' << (load ? backend_us : 0)
         << '\t' << (load ? rpc_us : 0) << '\t' << render
-        << '\t' << (!load ? "local" : cached ? "cache" : "remote") << '\n';
+        << '\t' << (!load ? "local" : cached ? "cache" : "remote") << '\t' << count << '\n';
   }
 
   template<bool WithBatch = false, class Api>

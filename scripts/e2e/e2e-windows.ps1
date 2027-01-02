@@ -582,7 +582,7 @@ try {
         [System.Windows.Forms.SendKeys]::SendWait("find $duplicateName")
         function Assert-FilePosition([int]$Position, [int]$Total = 65, [string]$Term = $duplicateName) {
             $progress = @{ last = '' }
-            $target = if ($Position -eq 0) { "^\d+ / $Total\b" } else { "^$Position / $Total\b" }
+            $target = if ($Position -eq 0) { "^\d+ / $Total(?![0-9+])" } else { "^$Position / $Total\b" }
             [void](Wait-Until "position $Position / $Total with original query" {
                 $hint = Find-ById $window 'HintBar'
                 if (-not $hint) { return $false }
@@ -633,7 +633,30 @@ try {
         if ((Find-ById $window 'StatusText').Current.Name -eq 'No secondary actions for this result') {
             throw 'An empty actions notice survived Escape into file browsing'
         }
+        function Assert-VisibleFile([string]$Name) {
+            [void](Wait-Until "visible selected file $Name" {
+                $list = Find-ById $window 'ResultsList'
+                $match = Find-ByNameFragment $list $Name
+                if (!$match -or $match.Current.IsOffscreen) { return $false }
+                $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
+                while ($match -and ![System.Windows.Automation.Automation]::Compare($match, $list)) {
+                    $pattern = $null
+                    if ($match.TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern, [ref]$pattern)) {
+                        return ([System.Windows.Automation.SelectionItemPattern]$pattern).Current.IsSelected
+                    }
+                    $match = $walker.GetParent($match)
+                }
+                $false
+            } -TimeoutSeconds 8)
+        }
+        Assert-VisibleFile "$navPrefix-256.txt"
         Save-TestWindow $window.Current.BoundingRectangle 'find-257.png'
+        [System.Windows.Forms.SendKeys]::SendWait('{PGUP 24}')
+        Assert-FilePosition 65 321 $navPrefix
+        Assert-VisibleFile "$navPrefix-064.txt"
+        [System.Windows.Forms.SendKeys]::SendWait('{PGDN 24}')
+        Assert-FilePosition 257 321 $navPrefix
+        Assert-VisibleFile "$navPrefix-256.txt"
         foreach ($iteration in 1..10) {
             [System.Windows.Forms.SendKeys]::SendWait('{END}')
             Assert-FilePosition 321 321 $navPrefix
@@ -654,6 +677,27 @@ try {
         [System.Windows.Forms.SendKeys]::SendWait('{HOME}')
         Assert-FilePosition 1 1025 $deepPrefix
         Write-Output 'e2e: continuous 1025 matches with an uncached middle range'
+        if ($env:FULCRUM_NAV_BUDGET -eq '1') {
+            $driver = Join-Path $PSScriptRoot 'navigation.py'
+            python $driver seed $data
+            if ($LASTEXITCODE) { throw 'Navigation fixture failed' }
+            $keyNames = @{ PageDown='PGDN'; PageUp='PGUP'; End='END'; Home='HOME'; Down='DOWN'; Up='UP' }
+            $previous = 0
+            foreach ($step in (Get-Content (Join-Path $data 'steps.tsv'))) {
+                $size, $key, $times, $expected = $step -split "\t"
+                $term = "fcload${size}z"
+                if ($size -ne $previous) {
+                    $query.SetFocus()
+                    [System.Windows.Forms.SendKeys]::SendWait("^afind $term")
+                    Assert-FilePosition 0 $size $term
+                    $previous = $size
+                }
+                [System.Windows.Forms.SendKeys]::SendWait("{$($keyNames[$key]) $times}")
+                Assert-FilePosition $expected $size $term
+            }
+            python $driver verify $data
+            if ($LASTEXITCODE) { throw 'Navigation budget exceeded' }
+        }
         Set-Content -LiteralPath $fixturePath -Value 'packaged search fixture' -Encoding utf8
         $query.SetFocus()
         [System.Windows.Forms.SendKeys]::SendWait('^a')
@@ -1370,7 +1414,7 @@ try {
         throw 'No resident V3 candidate during WinUI acceptance'
     }
     $samples = Get-Content (Join-Path $data 'navigation.tsv')
-    $hits = @($samples | Where-Object { $_ -match '^load\t\d+\t0\t0\t\d+\tcache$' })
+    $hits = @($samples | Where-Object { $_ -match '^load\t\d+\t0\t0\t\d+\tcache\t' })
     if ($hits.Count -lt 10) { throw "Missing cached navigation evidence ($($hits.Count) loads)" }
     $samples | ForEach-Object { Write-Output "file-nav $_" }
     Write-Output 'e2e: WinUI query returned a resident V3 candidate'

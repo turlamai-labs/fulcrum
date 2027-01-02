@@ -31,6 +31,16 @@
 (define (hit-at s i)
   (vector-ref (hash-ref (snapshot-blocks s) (quotient i width)) (remainder i width)))
 
+;; Long project paths often differ only in the middle. The runtime's
+;; sampled string hash can put all of them in one bucket. Fold every
+;; character into a fixnum and keep the complete normalized path as
+;; the equality key, even when two prefixes produce the same bucket.
+(define (snapshot-key path)
+  (define key (file-path-key path))
+  (cons (for/fold ([code 0]) ([ch (in-string key)])
+          (bitwise-and #x3fffffff (+ (* code 31) (char->integer ch))))
+        key))
+
 (define (collect! s db text filter seen)
   (define q (string-foldcase text))
   (define upper (string-append q "\U0010FFFF"))
@@ -39,10 +49,11 @@
     (unless (snapshot-cancelled s)
       (for ([(name path) (apply in-query c sql #:fetch 256 args)]
             [i (in-naturals)] #:break (snapshot-cancelled s))
-        (when (and (or (not filter) ((file-filter-matches? filter) name path))
-                   (not (hash-has-key? seen (file-path-key path))))
-          (hash-set! seen (file-path-key path) #t)
-          (push! s (cons name path)))
+        (when (or (not filter) ((file-filter-matches? filter) name path))
+          (define key (snapshot-key path))
+          (unless (hash-has-key? seen key)
+            (hash-set! seen key #t)
+            (push! s (cons name path))))
         (when (= 255 (modulo i 256)) (sleep 0)))))
   (dynamic-wind
     void
@@ -79,7 +90,7 @@
   (define seen (make-hash))
   (for ([row (in-list seed)] #:when (equal? (car row) "file.open"))
     (define path (list-ref row 4))
-    (define key (file-path-key path))
+    (define key (snapshot-key path))
     (unless (hash-has-key? seen key)
       (hash-set! seen key #t)
       (push! s (cons (cadr row) path))))

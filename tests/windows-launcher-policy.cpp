@@ -43,6 +43,12 @@ static void test_file_windows() {
   assert(page.lookahead(32, 8) == -1);
   assert(page.reuse("cursor", 640, rows) && rows.front()[0] == "608");
   assert(page.reuse("cursor", 416, rows) && rows.front()[0] == "384");
+  assert(page.select_cached("cursor", 640));
+  assert(page.cached_begin()->at(0) == "608");
+  assert((page.cached_begin() + 63)->at(0) == "671");
+  auto prior = page.batch;
+  assert(!page.select_cached("cursor", 900));
+  assert(page.batch == prior && page.base == 608);
   page.busy = true;
   assert(!page.reuse("cursor", 0, rows));
   wire.pop_back();

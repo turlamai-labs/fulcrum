@@ -30,11 +30,14 @@ jobs:
     # runner installs into ~/Applications, never the user's installation.
     name: Signed manifest install to the pinned v0.14.0 feed (${{ matrix.arch }})
     runs-on: ${{ matrix.runner }}
+    if: github.event_name != 'pull_request'
     timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
         include:
+          - runner: macos-15
+            arch: arm64
     steps:
       - uses: actions/checkout@v4
       - uses: Bogdanp/setup-racket@v1.15

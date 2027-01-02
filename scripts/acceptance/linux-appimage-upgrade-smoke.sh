@@ -12,7 +12,7 @@ old_version="0.13.1"
 new_version="0.13.2"
 candidate="${2:-}"
 if [[ -n "$candidate" ]]; then
-  old_version=0.21.0
+  old_version=0.21.1
   new_version="$(tr -d '[:space:]' < VERSION)"
 fi
 work="$(mktemp -d "${RUNNER_TEMP:-/tmp}/fulcrum-appimage-e2e.XXXXXX")"
@@ -25,10 +25,10 @@ fetch_release() {
   curl --fail --location --silent --show-error --retry 4 \
     --connect-timeout 15 --max-time 300 "$base/$filename" -o "$work/$filename"
   local expected actual
-  if [[ "$version" == 0.21.0 ]]; then
+  if [[ "$version" == 0.21.1 ]]; then
     case "$arch" in
-      x64) expected=ace86a8466a790eba5a536e0b9683c01cab38d9faccc1eae756e47cd007242bf ;;
-      arm64) expected=7d00c4c8d54b398558aca1f66b812f7ef5ddfb6fb19807c009a7ea96d9c4f6c7 ;;
+      x64) expected=e388270ac0cc155a66582ca54673469b038daa16842493ffbd0cca6b7fd9a806 ;;
+      arm64) expected=6ba376f6a91b070eeb6f9489bc5a4ca3158b4aff86d686b225e36b91f2adf88f ;;
     esac
   else
     curl --fail --location --silent --show-error --retry 4 \

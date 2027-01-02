@@ -228,6 +228,47 @@ do {
         try checkPosition(1)
     }
     print("e2e: SwiftUI continuous 321 matches with unchanged query")
+    let env = ProcessInfo.processInfo.environment
+    if env["FULCRUM_NAV_BUDGET"] == "1" {
+        guard let data = env["FULCRUM_NAV_DATA"], let script = env["FULCRUM_NAV_SCRIPT"] else {
+            throw DriverError.failure("missing navigation paths")
+        }
+        func runTrace(_ verb: String) throws {
+            let task = Process()
+            task.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+            task.arguments = ["python3", script, verb, data]
+            try task.run()
+            task.waitUntilExit()
+            if task.terminationStatus != 0 { throw DriverError.failure("navigation " + verb) }
+        }
+        try runTrace("seed")
+        let codes: [String:CGKeyCode] = ["PageDown":121, "PageUp":116, "End":119,
+                                        "Home":115, "Down":125, "Up":126]
+        var previous = ""
+        for step in try String(contentsOfFile: data + "/steps.tsv", encoding: .utf8).split(separator: "\n") {
+            let items = step.split(separator: "\t").map(String.init)
+            let size = items[0]
+            let term = "find fcload\(size)z"
+            func check(_ index: String) throws {
+                _ = try waitFor("\(term) \(index)") {
+                    guard stringAttribute(query, kAXValueAttribute) == term else { return nil as Bool? }
+                    return walk(window).contains { item in
+                        [kAXValueAttribute, kAXTitleAttribute, kAXDescriptionAttribute].contains {
+                            stringAttribute(item, $0) == "\(index) / \(size)"
+                        }
+                    } ? true : nil
+                }
+            }
+            if size != previous {
+                try replaceText(query, with: term, pid: pid)
+                try check("1")
+                previous = size
+            }
+            for _ in 0..<Int(items[2])! { try favoriteKey(codes[items[1]]!) }
+            try check(items[3])
+        }
+        try runTrace("verify")
+    }
     try replaceText(query, with: "12*12", pid: pid)
     _ = try waitFor("calculator after favorites") { contains(window, fragment: "144") ? true : nil }
 

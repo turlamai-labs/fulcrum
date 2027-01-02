@@ -91,7 +91,7 @@
 ;; update check: drift here means every install believes it is outdated
 ;; (0.2.0 shipped believing it was 0.1.0).
 (define app-version
-  (with-handlers ([exn:fail? (lambda (_) "0.21.1")])
+  (with-handlers ([exn:fail? (lambda (_) "0.21.2")])
     (string-append (rivet-info:app-version))))
 
 ;; The updater learns the running version from here (the packaged app reads
@@ -1260,7 +1260,7 @@
   (parameterize ([current-segment-observer (if v3-evidence record-v3-hit! void)])
     (browse-files! launcher-browser (engine!) query token target)))
 
-;; Windows can reuse adjacent and endpoint ranges without another RVT1 request.
+;; Native hosts can reuse adjacent and endpoint ranges without another RVT1 request.
 (define-rpc (file-window-batch [query String] [token String] [target Int64] : (List (List String)))
   (parameterize ([current-segment-observer (if v3-evidence record-v3-hit! void)])
     (browse-files! launcher-browser (engine!) query token target #:batch? #t)))

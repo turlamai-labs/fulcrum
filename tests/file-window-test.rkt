@@ -97,6 +97,25 @@
          (check-equal? (for/list ([i (in-range offset (+ offset (length (cdr standard))))])
                          (hash-ref index i))
                        (cdr standard)))))
+   ;; Equal-length project roots share the same sampled prefix and suffix.
+   ;; Aa and BB also collide in the full polynomial fold. Both paths must
+   ;; survive, while two spellings of a Windows path remain one hit.
+   (define root (string-append "/" (make-string 160 #\a) "/"))
+   (define suffix (string-append "/" (make-string 90 #\z) "/shared.c"))
+   (define deep (for/list ([name (in-list (cons "Aa" (cons "BB" (map number->string (range 1000 3000)))))])
+                  (cons "shared.c" (string-append root name suffix))))
+   (check-true (file-index-upsert-hits!
+                db (append deep (list (cons "shared.c" "D:/SRC/shared.c")
+                                      (cons "shared.c" "d:/src/shared.c")))))
+   (define snapshot (complete "shared.c"))
+   (check-equal? (list-ref (car snapshot) 3) (number->string (add1 (length deep))))
+   (define found
+     (for*/list ([target (in-range 32 (+ (length deep) 32) 64)]
+                 [path (in-list (paths (read-window "shared.c" (cadar snapshot) target)))]
+                 #:when (string-prefix? path root)) path))
+   (check-equal? (for/fold ([out null]) ([path (in-list (sort found string>?))])
+                   (if (and (pair? out) (string=? (car out) path)) out (cons path out)))
+                 (sort (map cdr deep) string<?))
    (define off (make-engine #:clipboard-store #f #:snippet-store #f #:plugin-manager #f
                             #:file-index-path db #:pref-thunk (lambda (_) #f)))
    (define active (complete "main.c"))

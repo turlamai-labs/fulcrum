@@ -36,10 +36,10 @@ verify_install "$version" clean --full
 mv "$app" "$work/clean.app"
 
 curl -fsSL --retry 4 --max-time 300 -o "$work/old.dmg" \
-  https://github.com/turlamai-labs/fulcrum/releases/download/v0.21.0/fulcrum-0.21.0-macos-arm64.dmg
-echo "dbadda84b146ea99ca6841ab4d17f379265c82ff905042d2bba164569d09d887  $work/old.dmg" | shasum -a 256 -c -
+  https://github.com/turlamai-labs/fulcrum/releases/download/v0.21.1/fulcrum-0.21.1-macos-arm64.dmg
+echo "87c901673934743639e4adbccd690d122a5312d6a7e9fab8d9ea4831b23c9553  $work/old.dmg" | shasum -a 256 -c -
 install_dmg "$work/old.dmg"
-verify_install 0.21.0 upgrade --baseline
+verify_install 0.21.1 upgrade --baseline
 ditto -x -k "$zip" "$work/staged"
 updates=("$work/staged"/*.app)
 [[ ${#updates[@]} == 1 ]]
@@ -56,6 +56,6 @@ if codesign --verify --deep --strict "$app" 2>/dev/null; then
 fi
 mv "$app" "$work/rejected.app"
 mv "$work/backup.app" "$app"
-verify_install 0.21.0 upgrade --baseline
+verify_install 0.21.1 upgrade --baseline
 shasum -a 256 -c "$work/checksums"
 echo "PASS: macOS clean install, ZIP upgrade, damage detection and baseline restore"
